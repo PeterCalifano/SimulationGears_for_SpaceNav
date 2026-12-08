@@ -101,6 +101,7 @@ classdef testInertialDynMaxFidelityMexParity < matlab.unittest.TestCase
             % -----------------------------------------------------------------------------------------------------
             %% CHANGELOG
             % 10-09-2026  Pietro Califano, Codex gpt-6    Add attitude ephemeris codegen regression.
+            % 08-12-2026  Pietro Califano, Claude (Opus 5.5)  Encode the fixture attitude as a scalar-first quaternion.
             % -----------------------------------------------------------------------------------------------------
             %% DEPENDENCIES
             % EvalRHS_InertialDynMaxFidelity, EvalJac_InertialDynMaxFidelity, MATLAB Coder.
@@ -111,8 +112,8 @@ classdef testInertialDynMaxFidelityMexParity < matlab.unittest.TestCase
             strParams.strMainData.strAttData = struct('ui32PolyDeg', uint32(2), ...
                 'dChbvPolycoeffs', zeros(20, 1), 'dTimeLowBound', -100.0, ...
                 'dTimeUpBound', 100.0);
-            % Encode identity with the scalar-last quaternion convention.
-            strParams.strMainData.strAttData.dChbvPolycoeffs(10) = 1.0;
+            % Encode identity with the scalar-first quaternion convention.
+            strParams.strMainData.strAttData.dChbvPolycoeffs(1) = 1.0;
 
             % These targets include attitude fields absent from the builder's default payload.
             charBuildDir = fullfile(self.charMexBuildDir, 'attitude');
@@ -137,9 +138,9 @@ classdef testInertialDynMaxFidelityMexParity < matlab.unittest.TestCase
                 dCoefficients = nan(20, 1);
                 dCoefficients(1:4 * (ui32Degree + 1)) = 0;
                 for dAngle = [0.0, 0.4]
-                    ui32ScalarCoefficient = 3 * (ui32Degree + 1) + 1;
-                    dCoefficients([1, ui32ScalarCoefficient]) = ...
-                        [sin(dAngle / 2); cos(dAngle / 2)];
+                    ui32FirstAxisCoefficient = (ui32Degree + 1) + 1;
+                    dCoefficients([1, ui32FirstAxisCoefficient]) = ...
+                        [cos(dAngle / 2); sin(dAngle / 2)];
                     strParams.strMainData.strAttData.dChbvPolycoeffs = dCoefficients;
                     dRHS = EvalRHS_InertialDynMaxFidelity(dTime, dxState, strParams, strFlags);
                     dJac = EvalJac_InertialDynMaxFidelity(dTime, dxState, strParams, strFlags, strInfo);

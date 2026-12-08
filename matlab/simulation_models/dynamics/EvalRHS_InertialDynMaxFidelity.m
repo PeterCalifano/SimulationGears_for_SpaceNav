@@ -30,6 +30,7 @@ end
 % strDynParams:        (1,1) struct   Dynamics payload with enabled force-model data.
 %                                  Fixed coefficient storage bounds the interpolation workspace.
 %                                  Active degrees, coefficients and epochs remain runtime data.
+%                                  strMainData.strAttData holds the scalar-first INfromTF quaternion.
 % strModelConfigFlags: (1,1) struct   Optional compile-time model-configuration overrides.
 % -------------------------------------------------------------------------------------------------------------
 %% OUTPUT
@@ -47,6 +48,7 @@ end
 % 01-10-2026  Pietro Califano, Codex GPT-6  Report selected panel/cannonball acceleration as dAccSRP.
 % 04-10-2026  Pietro Califano, Codex GPT-6  Keep ephemeris/pressure storage fixed for codegen.
 % 05-10-2026  Pietro Califano, Codex (GPT-6)        Prune diagnostics and torque from force-only calls.
+% 08-12-2026  Pietro Califano, Claude (Opus 5.5)  Read the target quaternion as scalar first, as its ephemeris fit stores it.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % ResolveInertialDynMaxFidelityConfig()
@@ -215,7 +217,8 @@ dQuat_INfromTF = evalAttQuatChbvPolyWithCoeffs(strAttData.ui32PolyDeg, ...
                                                strAttData.dChbvPolycoeffs, ...
                                                strAttData.dTimeLowBound, ...
                                                strAttData.dTimeUpBound, ui32AttMaxDegree);
-dDCMmainAtt_INfromTF = Quat2DCM(dQuat_INfromTF, true);
+% EphemeridesDataFactory fits scalar-first quaternions (SVRP+).
+dDCMmainAtt_INfromTF = Quat2DCM(dQuat_INfromTF, false);
 end
 
 function [dBodyEphemerides, d3rdBodiesGM] = ResolveThirdBodyData_(dStateTimetag, ...
