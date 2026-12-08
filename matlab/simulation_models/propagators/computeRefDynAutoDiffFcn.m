@@ -29,6 +29,7 @@ end
 % 05-04-2025    Pietro Califano     Adapted for use with casadi from computeRefDynFcn
 % 10-09-2026  Pietro Califano, Codex gpt-6    Separate runtime attitude degree from fixed capacity.
 % 11-09-2026  Pietro Califano, Codex gpt-6    Remove unused runtime sign-switch metadata.
+% 08-12-2026  Pietro Califano, Claude (Opus 5.5)  Read the target quaternion as scalar first, as its ephemeris fit stores it.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % [-]
@@ -62,7 +63,8 @@ if not(isempty(strDynParams.strMainData.dSHcoeff))
                                             strDynParams.strMainData.strAttData.dTimeLowBound, ...
                                             strDynParams.strMainData.strAttData.dTimeUpBound, ui32AttMaxDegree);
 
-    dDCMmainAtt_INfromTF(1:3, 1:3) = Quat2DCM(dTmpQuat, true);
+    % EphemeridesDataFactory fits scalar-first quaternions (SVRP+).
+    dDCMmainAtt_INfromTF(1:3, 1:3) = Quat2DCM(dTmpQuat, false);
 
 else
     dDCMmainAtt_INfromTF = zeros(3,3);

@@ -5,6 +5,7 @@ classdef testEvalRHS_InertialDynMaxFidelity < matlab.unittest.TestCase
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 01-10-2026  Pietro Califano, Codex GPT-6  Verify shared selected-SRP diagnostics.
+    % 08-12-2026  Pietro Califano, Claude (Opus 5.5)  Verify that body-fixed gravity follows the fitted target attitude.
     % -------------------------------------------------------------------------------------------------------------
     methods (Test)
         function testMatchesOrbitRHSWhenPerturbationsDisabled(testCase)
@@ -62,6 +63,77 @@ classdef testEvalRHS_InertialDynMaxFidelity < matlab.unittest.TestCase
             testCase.verifyError(@() EvalRHS_InertialDynMaxFidelity(0.0, dxState, ...
                 strDynParamsInvalidDegree, strModelConfigFlags), ...
                 'ResolveInertialDynMaxFidelityConfig:InvalidSHDegree');
+        end
+
+        function testBodyFixedGravityFollowsFittedTargetAttitude(testCase)
+            %% SIGNATURE
+            % testBodyFixedGravityFollowsFittedTargetAttitude(testCase)
+            % -----------------------------------------------------------------------------------------------------
+            %% DESCRIPTION
+            % Fit the attitude of a spinning target with the production quaternion writer, then check that the
+            % harmonic acceleration and its Jacobian turn with the target. The reference is the same field
+            % evaluated in the target frame, without attitude data, and rotated with the known matrix.
+            % -----------------------------------------------------------------------------------------------------
+            %% INPUT
+            % testCase    Active MATLAB unit-test instance.
+            % -----------------------------------------------------------------------------------------------------
+            %% OUTPUT
+            % None. Assertions compare rotated target-frame and inertial evaluations.
+            % -----------------------------------------------------------------------------------------------------
+            %% CHANGELOG
+            % 08-12-2026  Pietro Califano, Claude (Opus 5.5)  First implementation.
+            % -----------------------------------------------------------------------------------------------------
+            %% DEPENDENCIES
+            % EvalRHS_InertialDynMaxFidelity, EvalJac_InertialDynMaxFidelity, DCM2quatSeq, fitAttQuatChbvPolynmials.
+            % -----------------------------------------------------------------------------------------------------
+
+            strTargetFrame = testCase.buildDynParams();
+            strTargetFrame.strMainData.dSHcoeff = [0, 0; -0.05, 0; 0.01, -0.02; 0.02, 0.015];
+            strTargetFrame.strMainData.ui16MaxSHdegree = uint16(2);
+            strFlags = struct('bIncludeThirdBodies', false, ...
+                              'bIncludeSRP', false, ...
+                              'bIncludeSphericalHarmonics', true);
+
+            % Spin the target about an axis oblique to every inertial and target axis.
+            dSpinVector_IN = 3.0e-4 * [1; -2; 3] / sqrt(14);
+            dCross = @(dVec) [0, -dVec(3), dVec(2); dVec(3), 0, -dVec(1); -dVec(2), dVec(1), 0];
+            dInitialDCM_INfromTF = expm(dCross([0.3; -0.7; 0.4]));
+            dEvalDCM_INfromTF = @(dTime) expm(dTime * dCross(dSpinVector_IN)) * dInitialDCM_INfromTF;
+
+            dTimegrid = 0:200:20000;
+            dDCM_INfromTF = zeros(3, 3, numel(dTimegrid));
+            for idT = 1:numel(dTimegrid)
+                dDCM_INfromTF(:, :, idT) = dEvalDCM_INfromTF(dTimegrid(idT));
+            end
+
+            ui32PolyDeg = uint32(25);
+            dCoefficients = fitAttQuatChbvPolynmials(ui32PolyDeg, ...
+                                                     dTimegrid, ...
+                                                     DCM2quatSeq(dDCM_INfromTF, false), ...
+                                                     dTimegrid(1), ...
+                                                     dTimegrid(end), ...
+                                                     false);
+            strInertial = strTargetFrame;
+            strInertial.strMainData.strAttData = struct('ui32PolyDeg', ui32PolyDeg, ...
+                                                        'dChbvPolycoeffs', dCoefficients, ...
+                                                        'dTimeLowBound', dTimegrid(1), ...
+                                                        'dTimeUpBound', dTimegrid(end));
+
+            dPosition_TF = 2.0 * strTargetFrame.strMainData.dRefRadius * [0.48; -0.6; 0.64];
+            dRefRHS_TF = EvalRHS_InertialDynMaxFidelity(0.0, [dPosition_TF; zeros(3, 1)], strTargetFrame, strFlags);
+            dRefJac_TF = EvalJac_InertialDynMaxFidelity(0.0, [dPosition_TF; zeros(3, 1)], strTargetFrame, strFlags);
+
+            for dTime = [0.0, 3130.0, 11470.0, 20000.0]
+                dRotation = dEvalDCM_INfromTF(dTime);
+                dxState_IN = [dRotation * dPosition_TF; zeros(3, 1)];
+                dRHS = EvalRHS_InertialDynMaxFidelity(dTime, dxState_IN, strInertial, strFlags);
+                dJac = EvalJac_InertialDynMaxFidelity(dTime, dxState_IN, strInertial, strFlags);
+
+                testCase.verifyEqual(dRHS(4:6), dRotation * dRefRHS_TF(4:6), ...
+                    'AbsTol', 1e-8 * norm(dRefRHS_TF(4:6)));
+                testCase.verifyEqual(dJac(4:6, 1:3), dRotation * dRefJac_TF(4:6, 1:3) * dRotation', ...
+                    'AbsTol', 1e-8 * norm(dRefJac_TF(4:6, 1:3)));
+            end
         end
 
         function testThirdBodyToggles(testCase)
