@@ -18,6 +18,7 @@ classdef CScenarioGenerator < CGeneralPropagator
     % 24-07-2026        Pietro Califano, Codex     Document registry-owned embedded gravity defaults.
     % 10-09-2026  Pietro Califano, Codex gpt-6    Separate runtime attitude degree from fixed capacity.
     % 11-09-2026  Pietro Califano, Codex gpt-6    Remove unused runtime sign-switch metadata.
+    % 08-12-2026  Pietro Califano, Claude (Opus 5.5)  Read the target quaternion as scalar first and store its transpose as TBfromW.
     % -------------------------------------------------------------------------------------------------------------
     %% METHODS
     % CScenarioGenerator: Construct a stateful reference-scenario generator.
@@ -232,7 +233,8 @@ classdef CScenarioGenerator < CGeneralPropagator
                                                             self.strDynParams.strMainData.strAttData.dTimeLowBound, ...
                                                             self.strDynParams.strMainData.strAttData.dTimeUpBound, ui32AttMaxDegree);
 
-                    dDCM_TBfromW(1:3, 1:3, idT) = Quat2DCM(dTmpQuat, true);
+                    % EphemeridesDataFactory fits scalar-first WfromTB quaternions (SVRP+).
+                    dDCM_TBfromW(1:3, 1:3, idT) = transpose(Quat2DCM(dTmpQuat, false));
 
                     % Check if strDynParams.strMainData contains orbit data for position
                     % TODO
