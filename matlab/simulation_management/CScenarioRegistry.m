@@ -13,6 +13,7 @@ classdef CScenarioRegistry
 %                                             manifest assets and the JGMRO_120G degree-16 field.
 % 14-11-2026  Pietro Califano, Claude Opus 5.5  Register Dimorphos; give Didymos the Hera v182 metakernel and
 %                                             its DIDYMOS_FIXED frame (IAU_DIDYMOS is defined by no kernel).
+% 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Note that the Dimorphos scenario lacks Didymos gravity.
 % 28-10-2026  Pietro Califano, Codex (GPT-6)  Resolve optional Eros kernels through the generic asset-root loader.
 % 28-10-2026  Pietro Califano, Codex (GPT-6)  Select the audited repaired Bennu asset without replacing its original.
 % 21-09-2026  Pietro Califano, Codex gpt-5.6  Route canonical target shapes through shared external assets.
@@ -140,6 +141,8 @@ methods (Static, Access = public)
                     "didymos_generated_v1_km.obj");
                 strSpec.bHasGravityDefaults = true;
             case "Dimorphos"
+                % Dimorphos alone does not make sense as a scenario for now: the registry has no primary
+                % body, so the gravity of Didymos, about 1.2 km away, is not modelled.
                 strSpec.cellAliases = {"Dimorphos", "Didymoon"};
                 strSpec.cellTags = {"shape_runnable", "spice_dsk"};
                 strSpec.charConfidence = "medium";
