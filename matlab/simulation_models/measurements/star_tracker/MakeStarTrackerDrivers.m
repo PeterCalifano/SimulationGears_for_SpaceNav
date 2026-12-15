@@ -31,6 +31,7 @@ function [strInitial, strDraws, dJitterUnit] = MakeStarTrackerDrivers(ui32Seed, 
 % 13-12-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
 % 13-12-2026  Codex, GPT-6  Key step draws by the complete attempt ID.
 % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Draw the exposure-jitter driver on tag 7.
+% 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Fill the draw records without cell arrays.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % RandStream.
@@ -74,9 +75,8 @@ ui64LowMask = bitshift(uint64(1), 44) - uint64(1);
 dAttemptHigh = double(bitshift(ui64AttemptIds, -44));
 dAttemptLow = double(bitand(ui64AttemptIds, ui64LowMask));
 [dStreamHigh, ~, dStreamIndex] = unique(dAttemptHigh);
-dHighUnit = zeros(3, dNumAttempts);
-dLowUnit = zeros(3, dNumAttempts);
-dWhiteUnit = zeros(3, dNumAttempts);
+strDraws = repmat(struct('dHUnit', zeros(3, 1), 'dLUnit', zeros(3, 1), 'dWhiteUnit', zeros(3, 1)), ...
+                  dNumAttempts, 1);
 dJitterUnit = zeros(3, dNumAttempts);
 bDrawJitter = nargout > 2;
 if dNumAttempts > 0
@@ -90,21 +90,15 @@ if dNumAttempts > 0
         objStream = cellAttemptStreams{dStreamIndex(dAttempt)};
         dSubstreamBase = 8*dAttemptLow(dAttempt);
         objStream.Substream = dSubstreamBase + 4;
-        dHighUnit(:, dAttempt) = randn(objStream, 3, 1);
+        strDraws(dAttempt).dHUnit = randn(objStream, 3, 1);
         objStream.Substream = dSubstreamBase + 5;
-        dLowUnit(:, dAttempt) = randn(objStream, 3, 1);
+        strDraws(dAttempt).dLUnit = randn(objStream, 3, 1);
         objStream.Substream = dSubstreamBase + 6;
-        dWhiteUnit(:, dAttempt) = randn(objStream, 3, 1);
+        strDraws(dAttempt).dWhiteUnit = randn(objStream, 3, 1);
         if bDrawJitter
             objStream.Substream = dSubstreamBase + 7;
             dJitterUnit(:, dAttempt) = randn(objStream, 3, 1);
         end
     end
 end
-
-% Return XYZ columns in the caller's schedule order for replay.
-strDraws = struct( ...
-    'dHUnit', reshape(num2cell(dHighUnit, 1), [], 1), ...
-    'dLUnit', reshape(num2cell(dLowUnit, 1), [], 1), ...
-    'dWhiteUnit', reshape(num2cell(dWhiteUnit, 1), [], 1));
 end

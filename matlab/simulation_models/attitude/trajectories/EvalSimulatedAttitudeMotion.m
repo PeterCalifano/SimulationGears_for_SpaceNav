@@ -44,6 +44,7 @@ function strMotion = EvalSimulatedAttitudeMotion(charSource, dSampleTimeSec, dSa
 % 13-12-2026  Codex, GPT-6  Include optical roll travel and use physical spline breaks.
 % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Fit the trajectory from attitude samples; rename from
 %                                                 EvalStarTrackerMotion.
+% 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Keep the interval slews in a struct array.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % BuildTrapezoidSlew, EvalTrapezoidSlew, FitMrpAttitudeSpline, EvalMrpAttitudeSpline, FitSlerpTruth,
@@ -109,7 +110,6 @@ switch charUsed
         assert(isfield(options, 'dMaxSlewRateRadPerSec') && isfield(options, 'dMaxSlewAccelRadPerSec2'), ...
             'EvalSimulatedAttitudeMotion:SlewLimits', 'TRAPEZOID needs the slew rate and acceleration limits.');
         % Build one slew per interval that takes the whole interval; keep its breaks inside it.
-        cellSlews = cell(1, dNumSamples - 1);
         dBreaks = dSampleTimeSec(2:end-1);
         for dInterval = 1:dNumSamples - 1
             dStartSec = dSampleTimeSec(dInterval);
@@ -117,7 +117,10 @@ switch charUsed
             strSlew = BuildTrapezoidSlew(dSampleDCM_INfromB(:, :, dInterval), ...
                 dSampleDCM_INfromB(:, :, dInterval + 1), dStartSec, options.dMaxSlewRateRadPerSec, ...
                 options.dMaxSlewAccelRadPerSec2, dEndSec - dStartSec);
-            cellSlews{dInterval} = strSlew;
+            if dInterval == 1
+                strSlews = repmat(strSlew, 1, dNumSamples - 1);
+            end
+            strSlews(dInterval) = strSlew;
             bSaturated(dInterval) = strSlew.bSaturated;
             dPeakRateRadPerSec(dInterval) = strSlew.dPeakRate;
             dRampEndSec = dStartSec + strSlew.dRampSec;
@@ -125,7 +128,7 @@ switch charUsed
             dBreaks = [dBreaks, dSlewBreaks(dSlewBreaks > dStartSec & dSlewBreaks < dEndSec)]; %#ok<AGROW>
         end
         dBreaks = unique(dBreaks);
-        fnEval = @(dTimeSec) EvalSlewChain_(cellSlews, dSampleTimeSec, dTimeSec);
+        fnEval = @(dTimeSec) EvalSlewChain_(strSlews, dSampleTimeSec, dTimeSec);
     case 'MRP_BSPLINE'
         fnEval = @(dTimeSec) EvalMrpAttitudeSpline(strSpline, dTimeSec);
         dBreaks = strSpline.dTimeSec(2:end-1);
@@ -182,16 +185,16 @@ strMotion = struct( ...
     'dPeakRateRadPerSec', dPeakRateRadPerSec);
 end
 
-function [dDCM_INfromB, dOmegaB] = EvalSlewChain_(cellSlews, dSampleTimeSec, dTimeSec)
+function [dDCM_INfromB, dOmegaB] = EvalSlewChain_(strSlews, dSampleTimeSec, dTimeSec)
 %% SIGNATURE
-% [dDCM_INfromB, dOmegaB] = EvalSlewChain_(cellSlews, dSampleTimeSec, dTimeSec)
+% [dDCM_INfromB, dOmegaB] = EvalSlewChain_(strSlews, dSampleTimeSec, dTimeSec)
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
 % Evaluate the slew of the sample interval that holds the query. A query on a sample epoch takes the
 % slew that starts there; the last sample takes the last slew.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
-% cellSlews       {1x(M-1)} slew records from BuildTrapezoidSlew, one per sample interval.
+% strSlews        [1x(M-1)] slew records from BuildTrapezoidSlew, one per sample interval.
 % dSampleTimeSec  [1xM] sample epochs [s].
 % dTimeSec        Query epoch inside the sample span [s].
 % -------------------------------------------------------------------------------------------------------------
@@ -201,12 +204,13 @@ function [dDCM_INfromB, dOmegaB] = EvalSlewChain_(cellSlews, dSampleTimeSec, dTi
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Evaluate a chain of interval slews.
+% 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Take the slews as a struct array.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % EvalTrapezoidSlew.
 % -------------------------------------------------------------------------------------------------------------
 arguments (Input)
-    cellSlews      (1,:) cell
+    strSlews       (1,:) struct
     dSampleTimeSec (1,:) double
     dTimeSec       (1,1) double
 end
@@ -218,7 +222,7 @@ end
 
 %% Function code
 dInterval = find(dSampleTimeSec(1:end-1) <= dTimeSec, 1, 'last');
-[dDCM_INfromB, dOmegaB] = EvalTrapezoidSlew(cellSlews{dInterval}, dTimeSec);
+[dDCM_INfromB, dOmegaB] = EvalTrapezoidSlew(strSlews(dInterval), dTimeSec);
 end
 
 function dSpeed = ComputeFieldSpeed_(fnEval, dDCM_SfromB, dTimeSec, dRollWeight)
