@@ -7,18 +7,28 @@ function strShapeMesh = LoadShapeMesh(charMeshPath, options)
 % changing its frame or length unit. Optional repair welds exactly duplicated
 % vertices, removes degenerate triangles, and compacts unused vertices.
 % Exact OBJ object selection precedes repair and removes unreferenced vertices without welding.
+% OBJ texture and normal data are returned on request, with their own index arrays.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
 % charMeshPath:          Path to the source mesh file.
 % options.bRepairMesh:   Apply deterministic geometry repair when true.
 % options.charObjObjectNames: Exact case-sensitive OBJ names; empty array keeps all objects.
 %                        "" selects unnamed faces; missing/empty requested objects are errors.
+% options.bReadAuxiliary: Also return OBJ texture coordinates, normals and their face indices.
+%                        Requires an OBJ with triangular faces in one index syntax and no repair.
 % -------------------------------------------------------------------------------------------------------------
 %% OUTPUT
 % strShapeMesh:          Struct with row-major dVerticesPos, row-major
 %                        ui32FaceVertexIds, source path, and geometry counts.
+%                        With bReadAuxiliary: dTexCoords (T-by-2), dNormals (Q-by-3),
+%                        ui32FaceTexCoordIds and ui32FaceNormalIds (F-by-3, or 0-by-3 when the
+%                        faces carry no such index).
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
+% 14-11-2026  Pietro Califano, Claude Opus 5.5  Read slash-form faces and OBJ texture and normal
+%                                   data on the fast path, so CShapeModel uses this reader only.
+%                                   Review fixes: keep only the needed face indices as uint32,
+%                                   reject signed and non-finite values, ignore trailing face comments.
 % 29-09-2026  Pietro Califano, Codex gpt-6    Retain indented OBJ geometry in the fast reader.
 % 28-08-2026  Pietro Califano     Promote validated shared OBJ/STL mesh loading.
 % -------------------------------------------------------------------------------------------------------------
@@ -30,6 +40,7 @@ arguments(Input)
     charMeshPath (1, :) char
     options.bRepairMesh (1, 1) logical = true
     options.charObjObjectNames (1,:) string {mustBeNonmissing} = strings(1, 0)
+    options.bReadAuxiliary (1, 1) logical = false
 end
 
 arguments(Output)
@@ -46,9 +57,21 @@ end
 if ~isempty(options.charObjObjectNames) && ~strcmpi(charExtension, '.obj')
     error('LoadShapeMesh:ObjectSelectionRequiresObj', 'Object selection requires an OBJ source.');
 end
+
+% Texture and normal indices address the source vertices, so repair would invalidate them.
+if options.bReadAuxiliary && ~strcmpi(charExtension, '.obj')
+    error('LoadShapeMesh:AuxiliaryDataRequiresObj', ...
+        'Texture and normal data require an OBJ source.');
+end
+if options.bReadAuxiliary && options.bRepairMesh
+    error('LoadShapeMesh:RepairWithAuxiliaryDataUnsupported', ...
+        'Mesh repair changes vertex indices and cannot be combined with texture or normal data.');
+end
+
 switch lower(charExtension)
     case '.obj'
-        [dVerticesPos, ui32FaceVertexIds] = ReadObj_(charMeshPath, options.charObjObjectNames);
+        [dVerticesPos, ui32FaceVertexIds, strAuxiliary] = ReadObj_( ...
+            charMeshPath, options.charObjObjectNames, options.bReadAuxiliary);
     case '.stl'
         [dVerticesPos, ui32FaceVertexIds] = ReadStl_(charMeshPath);
     otherwise
@@ -76,18 +99,31 @@ strShapeMesh.charSourcePath = charMeshPath;
 strShapeMesh.charObjObjectNames = options.charObjObjectNames;
 strShapeMesh.ui32NumVertices = uint32(size(dVerticesPos, 1));
 strShapeMesh.ui32NumFaces = uint32(size(ui32FaceVertexIds, 1));
+if options.bReadAuxiliary
+    strShapeMesh.dTexCoords = strAuxiliary.dTexCoords;
+    strShapeMesh.dNormals = strAuxiliary.dNormals;
+    strShapeMesh.ui32FaceTexCoordIds = strAuxiliary.ui32FaceTexCoordIds;
+    strShapeMesh.ui32FaceNormalIds = strAuxiliary.ui32FaceNormalIds;
+end
 end
 
-function [dVerticesPos, ui32FaceVertexIds] = ReadObj_(charMeshPath, charObjObjectNames)
+function [dVerticesPos, ui32FaceVertexIds, strAuxiliary] = ReadObj_( ...
+        charMeshPath, charObjObjectNames, bReadAuxiliary)
 %% DESCRIPTION
 % Parse OBJ geometry records and triangulate simple planar polygon faces.
+% Texture and normal data are read only on the fast path, which keeps the source triangles.
 % -------------------------------------------------------------------------------------------------------------
 
-% Preserve the vectorized path for the common positive-index triangular format.
-[bUsedFastPath, dVerticesPos, ui32FaceVertexIds] = ...
-    TryReadTriangularObjFast_(charMeshPath, charObjObjectNames);
+% Use the vectorized path for triangular faces written in one index syntax.
+[bUsedFastPath, dVerticesPos, ui32FaceVertexIds, strAuxiliary] = ...
+    TryReadTriangularObjFast_(charMeshPath, charObjObjectNames, bReadAuxiliary);
 if bUsedFastPath
     return
+end
+if bReadAuxiliary
+    error('LoadShapeMesh:AuxiliaryDataRequiresTriangles', ...
+        ['Texture and normal data are read only from triangular faces in one index syntax ', ...
+         '(v, v/vt, v/vt/vn or v//vn) with positive indices: %s'], charMeshPath);
 end
 
 % Fall back to record-wise parsing for polygons, slash indices, and relative indices.
@@ -140,7 +176,8 @@ while true
         if ~bSelectedObject
             continue
         end
-        ui32PolygonVertexIds = ParseObjFace_(charLine(2:end), ui32NumVertices);
+        % Drop a trailing comment, as the vertex and object branches already do.
+        ui32PolygonVertexIds = ParseObjFace_(regexprep(charLine(2:end), '#.*$', ''), ui32NumVertices);
         if numel(ui32PolygonVertexIds) < 3
             error('LoadShapeMesh:BadObjFace', ...
                 'OBJ faces must contain at least three vertex indices.');
@@ -177,68 +214,229 @@ dVerticesPos = dVerticesTmp(1:double(ui32NumVertices), :);
 ui32FaceVertexIds = ui32FacesTmp(1:double(ui32NumFaces), :);
 end
 
-function [bUsedFastPath, dVerticesPos, ui32FaceVertexIds] = ...
-        TryReadTriangularObjFast_(charMeshPath, charObjObjectNames)
+function [bUsedFastPath, dVerticesPos, ui32FaceVertexIds, strAuxiliary] = ...
+        TryReadTriangularObjFast_(charMeshPath, charObjObjectNames, bReadAuxiliary)
 %% DESCRIPTION
-% Parse ordinary positive-index triangular OBJ geometry using vectorized
-% whole-file operations. Return false for inputs requiring the general path.
+% Parse OBJ files whose faces are triangles written in one index syntax (v, v/vt, v/vt/vn
+% or v//vn) with vectorized block reads. Return false for inputs requiring the general path.
 % -------------------------------------------------------------------------------------------------------------
 
 % Leave the fallback result valid until the complete fast-path contract is proven.
 bUsedFastPath = false;
 dVerticesPos = zeros(0, 3);
 ui32FaceVertexIds = zeros(0, 3, 'uint32');
+strAuxiliary = struct();
 
 charFileText = fileread(charMeshPath);
 
-% Extract only the geometry records needed by the shared reader.
-cellVertexLines = regexp(charFileText, '^[ \t]*v[ \t]+[^\r\n]*$', 'match', 'lineanchors');
-charFacePattern = '^[ \t]*f[ \t]+[^\r\n]*$';
-if isempty(charObjObjectNames)
-    cellFaceLines = regexp(charFileText, charFacePattern, 'match', 'lineanchors');
-else
-    [dFaceStarts, dFaceEnds, cellFaceLines] = regexp(charFileText, ...
-        charFacePattern, 'start', 'end', 'match', 'lineanchors');
-    [~, ~, bKeepFaces] = SelectObjFaceRecords( ...
+% Locate the face records and apply the object selection before any fallback decision.
+% With lineanchors, $ matches only before \n, so \r? admits CRLF line endings.
+[dFaceStarts, dFaceEnds] = regexp(charFileText, '^[ \t]*f[ \t]+[^\r\n]*\r?$', ...
+    'start', 'end', 'lineanchors');
+if ~isempty(charObjObjectNames)
+    [dFaceStarts, dFaceEnds] = SelectObjFaceRecords( ...
         charFileText, dFaceStarts, dFaceEnds, charObjObjectNames);
-    cellFaceLines = cellFaceLines(bKeepFaces);
 end
-if isempty(cellVertexLines) || isempty(cellFaceLines)
+
+% Unsupported vertex records and non-finite coordinates go to the general parser.
+[bParsed, dVertexValues] = ReadValueRecords_(charFileText, 'v', 3, bReadAuxiliary);
+if ~bParsed || isempty(dFaceStarts) || any(~isfinite(dVertexValues), 'all')
     return
 end
 
-% Defer slash indices, relative indices, and polygons to the general parser.
-charNonTriangularFace = regexp(charFileText, ...
-    '^[ \t]*f[ \t]+(?!\d+[ \t]+\d+[ \t]+\d+[ \t]*$)[^\r\n]*$', ...
-    'match', 'once', 'lineanchors');
-if ~isempty(charNonTriangularFace)
+[bParsed, ui32FaceIds, ui32FaceTexCoordIds, ui32FaceNormalIds] = ...
+    ReadTriangleFaces_(charFileText, dFaceStarts, dFaceEnds, bReadAuxiliary);
+if ~bParsed
     return
 end
 
-% Accept indentation in the scan format without copying the full text to strip whitespace.
-% Reject partial conversions so unsupported records still reach the general parser.
-charVertexBlock = sprintf('%s\n', cellVertexLines{:});
-dVerticesColumns = sscanf(charVertexBlock, ' v %f %f %f\n', [3, Inf]);
-if size(dVerticesColumns, 2) ~= numel(cellVertexLines) || ...
-        any(~isfinite(dVerticesColumns), 'all')
-    return
-end
-
-charFaceBlock = sprintf('%s\n', cellFaceLines{:});
-dFaceColumns = sscanf(charFaceBlock, ' f %u %u %u\n', [3, Inf]);
-if size(dFaceColumns, 2) ~= numel(cellFaceLines)
-    return
-end
-
-% Validate index bounds before narrowing the parsed doubles to uint32.
-if any(dFaceColumns < 1.0, 'all') || max(dFaceColumns, [], 'all') > size(dVerticesColumns, 2)
+% Validate index bounds before publishing the parsed geometry.
+if any(ui32FaceIds == 0, 'all') || max(ui32FaceIds, [], 'all') > size(dVertexValues, 2)
     error('LoadShapeMesh:BadFaceIndex', ...
         'OBJ face index exceeds the vertices defined in the file.');
 end
 
-dVerticesPos = transpose(dVerticesColumns);
-ui32FaceVertexIds = uint32(transpose(dFaceColumns));
+if bReadAuxiliary
+    strAuxiliary.dTexCoords = ReadAuxiliaryValues_(charFileText, 'vt', 2, ui32FaceTexCoordIds);
+    strAuxiliary.dNormals = ReadAuxiliaryValues_(charFileText, 'vn', 3, ui32FaceNormalIds);
+    strAuxiliary.ui32FaceTexCoordIds = ui32FaceTexCoordIds;
+    strAuxiliary.ui32FaceNormalIds = ui32FaceNormalIds;
+end
+
+dVerticesPos = transpose(dVertexValues);
+ui32FaceVertexIds = ui32FaceIds;
 bUsedFastPath = true;
+end
+
+function [bParsed, ui32FaceVertexIds, ui32FaceTexCoordIds, ui32FaceNormalIds] = ...
+        ReadTriangleFaces_(charFileText, dFaceStarts, dFaceEnds, bReadAuxiliary)
+%% DESCRIPTION
+% Read triangular faces in the index syntax of the first face: v, v/vt, v/vt/vn or v//vn.
+% bParsed is false for polygons, mixed syntaxes and relative indices.
+% -------------------------------------------------------------------------------------------------------------
+
+ui32FaceVertexIds = zeros(0, 3, 'uint32');
+ui32FaceTexCoordIds = zeros(0, 3, 'uint32');
+ui32FaceNormalIds = zeros(0, 3, 'uint32');
+
+% Choose the scan format from the first face; records in another syntax leave text unread.
+charFirstFace = strtrim(charFileText(dFaceStarts(1):dFaceEnds(1)));
+if ~isempty(regexp(charFirstFace, '^f\s+\d+//\d+', 'once'))
+    charFaceFormat = ' f %u//%u %u//%u %u//%u';
+    dVertexRows = [1, 3, 5];
+    dTexCoordRows = zeros(1, 0);
+    dNormalRows = [2, 4, 6];
+elseif ~isempty(regexp(charFirstFace, '^f\s+\d+/\d+/\d+', 'once'))
+    charFaceFormat = ' f %u/%u/%u %u/%u/%u %u/%u/%u';
+    dVertexRows = [1, 4, 7];
+    dTexCoordRows = [2, 5, 8];
+    dNormalRows = [3, 6, 9];
+elseif ~isempty(regexp(charFirstFace, '^f\s+\d+/\d+', 'once'))
+    charFaceFormat = ' f %u/%u %u/%u %u/%u';
+    dVertexRows = [1, 3, 5];
+    dTexCoordRows = [2, 4, 6];
+    dNormalRows = zeros(1, 0);
+else
+    charFaceFormat = ' f %u %u %u';
+    dVertexRows = [1, 2, 3];
+    dTexCoordRows = zeros(1, 0);
+    dNormalRows = zeros(1, 0);
+end
+
+% Keep the vertex indices, and the texture and normal indices only when they are requested.
+dValuesPerFace = numel(dVertexRows) + numel(dTexCoordRows) + numel(dNormalRows);
+dKeptRows = dVertexRows;
+if bReadAuxiliary
+    dKeptRows = [dVertexRows, dTexCoordRows, dNormalRows];
+end
+[bParsed, ui32FaceValues] = ReadRecordRuns_(charFileText, dFaceStarts, dFaceEnds, ...
+    charFaceFormat, dValuesPerFace, dKeptRows, true, bReadAuxiliary);
+if ~bParsed
+    return
+end
+
+% Split the kept rows into vertex, texture and normal indices, one face per row.
+ui32FaceVertexIds = transpose(ui32FaceValues(1:3, :));
+if bReadAuxiliary && ~isempty(dTexCoordRows)
+    ui32FaceTexCoordIds = transpose(ui32FaceValues(4:6, :));
+end
+if bReadAuxiliary && ~isempty(dNormalRows)
+    dFirstNormalRow = 4 + numel(dTexCoordRows);
+    ui32FaceNormalIds = transpose(ui32FaceValues(dFirstNormalRow:dFirstNormalRow + 2, :));
+end
+end
+
+function dValues = ReadAuxiliaryValues_(charFileText, charRecordName, dNumKept, ui32FaceIds)
+%% DESCRIPTION
+% Read the texture or normal records of the fast path as rows and check the face indices
+% that address them.
+% -------------------------------------------------------------------------------------------------------------
+
+% Reject short, uneven or non-finite records.
+[bParsed, dRecordValues, dNumRecords] = ReadValueRecords_(charFileText, charRecordName, dNumKept, true);
+if dNumRecords > 0 && ~bParsed
+    error('LoadShapeMesh:BadObjAuxiliaryRecord', ...
+        'OBJ %s records must hold at least %d numbers each, with the same count in every record.', ...
+        charRecordName, dNumKept);
+end
+if any(~isfinite(dRecordValues), 'all')
+    error('LoadShapeMesh:BadObjAuxiliaryRecord', ...
+        'OBJ %s records must hold finite numbers.', charRecordName);
+end
+dValues = transpose(dRecordValues);
+
+% Every face index must address one of the records.
+if ~isempty(ui32FaceIds) && (any(ui32FaceIds == 0, 'all') || ...
+        max(ui32FaceIds, [], 'all') > size(dValues, 1))
+    error('LoadShapeMesh:BadAuxiliaryIndex', ...
+        'OBJ face index exceeds the %s records defined in the file.', charRecordName);
+end
+end
+
+function [bParsed, dValues, dNumRecords] = ReadValueRecords_(charFileText, charRecordName, dNumKept, ...
+        bAllowManyRuns)
+%% DESCRIPTION
+% Read all v, vt or vn records with the value count of the first record and keep the first
+% dNumKept values of each as one column. Extra values, such as vertex colours, are skipped.
+% bParsed is false when there is no record or a record holds another number of values.
+% bAllowManyRuns is passed to ReadRecordRuns_.
+% -------------------------------------------------------------------------------------------------------------
+
+[dStarts, dEnds] = regexp(charFileText, ['^[ \t]*', charRecordName, '[ \t]+[^\r\n]*\r?$'], ...
+    'start', 'end', 'lineanchors');
+dNumRecords = numel(dStarts);
+bParsed = false;
+dValues = zeros(dNumKept, 0);
+if dNumRecords == 0
+    return
+end
+
+charFirstRecord = strtrim(charFileText(dStarts(1):dEnds(1)));
+dValuesPerRecord = numel(sscanf(charFirstRecord(numel(charRecordName) + 1:end), '%f'));
+if dValuesPerRecord < dNumKept
+    return
+end
+
+charFormat = [' ', charRecordName, repmat(' %f', 1, dValuesPerRecord)];
+[bParsed, dRecordValues] = ReadRecordRuns_(charFileText, dStarts, dEnds, ...
+    charFormat, dValuesPerRecord, 1:dNumKept, false, bAllowManyRuns);
+if bParsed
+    dValues = dRecordValues;
+end
+end
+
+function [bParsed, varValues] = ReadRecordRuns_(charFileText, dStarts, dEnds, charFormat, ...
+        dValuesPerRecord, dKeptRows, bUnsignedValues, bAllowManyRuns)
+%% DESCRIPTION
+% Read records with one sscanf call per run of adjacent records, at most 250000 records per
+% call, and keep rows dKeptRows of each record: uint32 for unsigned values, double otherwise.
+% bParsed is false when a call reads fewer values than expected or leaves text unread,
+% which flags records outside the format, or when an unsigned value carries a sign. Without
+% bAllowManyRuns, more than 10000 runs also give false, because the general parser is faster.
+% -------------------------------------------------------------------------------------------------------------
+
+bParsed = false;
+dNumRecords = numel(dStarts);
+if bUnsignedValues
+    varValues = zeros(numel(dKeptRows), dNumRecords, 'uint32');
+else
+    varValues = zeros(numel(dKeptRows), dNumRecords);
+end
+
+% Split runs where other records separate two records; adjacent matches are 2 characters apart.
+dRunBreaks = find(dStarts(2:end) - dEnds(1:end - 1) > 3);
+dRunFirsts = [1, dRunBreaks + 1];
+dRunLasts = [dRunBreaks, dNumRecords];
+
+% Records interleaved one per run would cost one call each; the general parser handles them.
+if numel(dRunFirsts) > 10000 && ~bAllowManyRuns
+    return
+end
+
+% Scan each run in blocks of at most 250000 records to bound the sscanf payload.
+dMaxRecordsPerCall = 250000;
+for idxRun = 1:numel(dRunFirsts)
+    for dBlockFirst = dRunFirsts(idxRun):dMaxRecordsPerCall:dRunLasts(idxRun)
+        dBlockLast = min(dBlockFirst + dMaxRecordsPerCall - 1, dRunLasts(idxRun));
+        charBlock = charFileText(dStarts(dBlockFirst):dEnds(dBlockLast));
+
+        % sscanf maps "-1" to the largest unsigned value and accepts "+1", so signs are caught here.
+        if bUnsignedValues && any(charBlock == '-' | charBlock == '+')
+            return
+        end
+
+        % A partial scan or trailing text leaves the file to the general parser.
+        [dBlockValues, dNumRead, ~, dNextIndex] = sscanf(charBlock, charFormat, ...
+            [dValuesPerRecord, Inf]);
+        dNumBlockRecords = dBlockLast - dBlockFirst + 1;
+        if dNumRead ~= dValuesPerRecord * dNumBlockRecords || ...
+                ~all(isspace(charBlock(dNextIndex:end)))
+            return
+        end
+        varValues(:, dBlockFirst:dBlockLast) = dBlockValues(dKeptRows, :);
+    end
+end
+bParsed = true;
 end
 
 function bMatches = IsObjRecord_(charLine, charRecordName)

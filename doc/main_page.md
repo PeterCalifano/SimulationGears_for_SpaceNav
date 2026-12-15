@@ -250,22 +250,21 @@ face order, coordinates and winding are unchanged. Independent OBJ `vt`/`vn` arr
 corner indices are retained by the auxiliary-aware reader. Selection does not generate normals,
 sample maps, weld vertices, change units or recenter geometry.
 
-`LoadShapeMesh` is geometry-only and repairs by default; request `bRepairMesh=false` for selection
-without repair. The legacy `file_obj` path does not repair by default. Its existing supported
-syntax remains positive-index triangles with consistent face-token layout and unindented records;
-the general geometry reader supports relative indices and polygon triangulation. Selection does
-not silently migrate callers between these contracts.
+`LoadShapeMesh` is the only OBJ reader. It repairs by default; request `bRepairMesh=false` for
+selection without repair. `CShapeModel` `file_obj` and `CShapeModel.LoadModelFromObj` call it
+without repair, and with `bReadAuxiliary=true` when texture and normal data are requested.
 
-`LoadShapeMesh` accepts leading spaces and tabs for vertex and face records in
-both full-mesh and selected-object loading. Check all face records before
-accepting a fast result; route slash indices, relative indices and polygons
-through the existing general reader. Repair may renumber vertices while
-preserving ordered triangle coordinates and winding.
+The fast path reads triangles in one index syntax (`v`, `v/vt`, `v/vt/vn` or `v//vn`) with one
+`sscanf` call per run of adjacent records, and accepts indentation, CRLF line endings and extra
+vertex values such as colours. A run that leaves text unread, a sign in an index, or another
+syntax sends the file to the general reader, which resolves relative indices and triangulates
+polygons. Texture and normal data are returned only from the fast path, because triangulation
+would change the face count. Repair may renumber vertices while preserving ordered triangle
+coordinates and winding.
 
 The shared selector scans object declarations and uses binary searches over sorted face offsets.
-Scratch storage is one logical value per face plus object descriptors. Both readers reuse the
-selector and vertex compactor; the legacy reader retains its bounded face decoder. The general
-reader may use record-wise parsing when excluded faces contain polygons or slash indices.
+Scratch storage is one logical value per face plus object descriptors. The general reader may use
+record-wise parsing when excluded faces contain polygons or relative indices.
 
 #### Usage and units
 

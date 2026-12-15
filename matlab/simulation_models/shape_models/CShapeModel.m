@@ -1,8 +1,9 @@
 classdef CShapeModel < CBaseDatastruct
     %% DESCRIPTION
     % Store triangular meshes as 3-by-V vertex coordinates and 3-by-F vertex indices.
-    % Use file_obj for the established OBJ/attribute reader and file_mesh for repaired OBJ/STL
-    % geometry. Select exact OBJ objects with charObjObjectNames before unit conversion and
+    % file_obj and file_mesh both read through LoadShapeMesh: file_obj keeps the source vertices
+    % and can return OBJ texture and normal data; file_mesh repairs OBJ or STL geometry.
+    % Select exact OBJ objects with charObjObjectNames before unit conversion and
     % simplification; an empty array keeps all faces, and "" selects unnamed faces.
     % Cache prepared target-frame triangle tracing separately from scene poses;
     % invalidate it after geometry mutations and reject changed unit metadata.
@@ -21,10 +22,11 @@ classdef CShapeModel < CBaseDatastruct
     % 29-09-2026    Pietro Califano, Codex gpt-6    Select OBJ objects before shape and gravity preparation.
     % 05-10-2026    Pietro Califano, Codex (GPT-6)  Cache reusable fixed-size flat/BVH ray geometry.
     % 07-10-2026    Pietro Califano, Codex (GPT-6)  Reuse prepared caches and exclude them from exports.
+    % 14-11-2026    Pietro Califano, Claude Opus 5.5  Read all OBJ data through LoadShapeMesh and
+    %                                   remove the second OBJ parser.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
-    % CBaseDatastruct, EnumLengthUnits, LoadShapeMesh, SelectObjFaceRecords,
-    % CompactShapeMeshVertices, FitSpherHarmCoeffToPolyhedrGrav,
+    % CBaseDatastruct, EnumLengthUnits, LoadShapeMesh, FitSpherHarmCoeffToPolyhedrGrav,
     % BuildTriangleRayData, ValidateTriangleRayData
     % -------------------------------------------------------------------------------------------------------------
 
@@ -969,12 +971,12 @@ classdef CShapeModel < CBaseDatastruct
             %     LoadModelFromObj(charObjFilePath, bVertFacesOnly, options)
             % -------------------------------------------------------------------------------------------------------------
             %% DESCRIPTION
-            % Load Wavefront OBJ data into the established column-major CShapeModel layout. The
-            % default geometry-only path retains the optimized legacy parser. Explicit repair
-            % delegates geometry to LoadShapeMesh; repair is incompatible with texture/normal
-            % index loading because it changes vertex and face indices.
+            % Load Wavefront OBJ data through LoadShapeMesh into the established column-major
+            % CShapeModel layout. Repair is incompatible with texture/normal index loading
+            % because it changes vertex and face indices.
             % Exact object selection precedes face decoding and repair. It compacts only vertex
             % indices; independently indexed vt/vn arrays and selected corner indices are preserved.
+            % Texture and normal data need triangular faces in one index syntax.
             % -------------------------------------------------------------------------------------------------------------
             %% INPUT
             % charObjFilePath:       Path to a Wavefront OBJ file.
@@ -996,9 +998,10 @@ classdef CShapeModel < CBaseDatastruct
             % 16-11-2025  Pietro Califano, GPT-5   Use vectorized whole-file parsing.
             % 28-08-2026  Pietro Califano          Add explicit shared geometry repair.
             % 29-09-2026  Pietro Califano, Codex gpt-6    Select objects and preserve auxiliary indices.
+            % 14-11-2026  Pietro Califano, Claude Opus 5.5  Read through LoadShapeMesh only.
             % -------------------------------------------------------------------------------------------------------------
             %% DEPENDENCIES
-            % LoadShapeMesh, SelectObjFaceRecords, CompactShapeMeshVertices
+            % LoadShapeMesh
             % -------------------------------------------------------------------------------------------------------------
 
             arguments(Input)
@@ -1026,7 +1029,7 @@ classdef CShapeModel < CBaseDatastruct
                      'OBJ texture or normal index loading.']);
             end
 
-            % Preserve the established public error identifiers before choosing a parser path.
+            % Preserve the established public error identifiers before reading the file.
             [~,~, charFileExt] = fileparts(charObjFilePath);
 
             if ~strcmpi(charFileExt, '.obj')
@@ -1037,220 +1040,39 @@ classdef CShapeModel < CBaseDatastruct
                 error('LoadModelFromObj:FileNotFound', 'Cannot find file: %s', charObjFilePath);
             end
 
-            % Keep repair opt-in and adapt the shared reader's rows to the legacy column layout.
-            if options.bRepairMesh
-                strShapeMesh = LoadShapeMesh(char(charObjFilePath), bRepairMesh=true, ...
-                    charObjObjectNames=options.charObjObjectNames);
-                ui32TrianglesIndex = transpose(strShapeMesh.ui32FaceVertexIds);
-                dVerticesCoords = transpose(strShapeMesh.dVerticesPos);
-                dTexCoords = zeros(0, 2);
-                ui32TrianglesTexIndex = zeros(0, 3, 'uint32');
-                dNormals = zeros(0, 3);
-                ui32TrianglesNormalsIndex = zeros(0, 3, 'uint32');
+            % Read geometry, and texture and normal data when requested, through the shared reader.
+            strShapeMesh = LoadShapeMesh(char(charObjFilePath), ...
+                bRepairMesh=options.bRepairMesh, ...
+                charObjObjectNames=options.charObjObjectNames, ...
+                bReadAuxiliary=~bVertFacesOnly);
+            ui32TrianglesIndex = transpose(strShapeMesh.ui32FaceVertexIds);
+            dVerticesCoords = transpose(strShapeMesh.dVerticesPos);
+
+            % Keep the established layouts: values as columns, indices as 3-by-F, 0-by-n when absent.
+            dTexCoords = zeros(0, 2);
+            ui32TrianglesTexIndex = zeros(0, 3, 'uint32');
+            dNormals = zeros(0, 3);
+            ui32TrianglesNormalsIndex = zeros(0, 3, 'uint32');
+            if bVertFacesOnly
                 return
             end
-
-            % Retain the measured vectorized parser for the default, unrepaired OBJ contract.
-            tic
-            charFileText = fileread(charObjFilePath);
-
-            % Vertex lines: 'v x y z'
-            vMatch = regexp(charFileText, '^v\s+.*$', 'match', 'lineanchors');
-
-            if ~isempty(vMatch)
-                charVBlock = sprintf('%s\n', vMatch{:});           % Single big char array
-                dVerticesCoords = sscanf(charVBlock, 'v %f %f %f\n', [3, Inf]);
-            else
-                dVerticesCoords = zeros(0,3);
+            if ~isempty(strShapeMesh.dTexCoords)
+                dTexCoords = transpose(strShapeMesh.dTexCoords);
             end
-
-            % Texture-coordinate lines: 'vt u v'
-            vtMatch = regexp(charFileText, '^vt\s+.*$', 'match', 'lineanchors');
-
-            if ~isempty(vtMatch) && ~bVertFacesOnly
-                charVTBlock = sprintf('%s\n', vtMatch{:});
-                dTexCoords = sscanf(charVTBlock, 'vt %f %f\n', [2, Inf]);
-            else
-                dTexCoords = zeros(0,2);
+            if ~isempty(strShapeMesh.ui32FaceTexCoordIds)
+                ui32TrianglesTexIndex = transpose(strShapeMesh.ui32FaceTexCoordIds);
             end
-
-            % Normal lines: 'vn nx ny nz'
-            vnMatch = regexp(charFileText, '^vn\s+.*$', 'match', 'lineanchors');
-
-            if ~isempty(vnMatch) && ~bVertFacesOnly
-                charVNBlock = sprintf('%s\n', vnMatch{:});
-                dNormals = sscanf(charVNBlock, 'vn %f %f %f\n', [3, Inf]);
-            else
-                dNormals = zeros(0,3);
+            if ~isempty(strShapeMesh.dNormals)
+                dNormals = transpose(strShapeMesh.dNormals);
             end
-
-            % Parse bounded face blocks so large OBJ files do not exceed MATLAB's
-            % contiguous character or sscanf payload limits.
-            [dFaceLineStartIdx, dFaceLineEndIdx] = regexp(charFileText, ...
-                '^f[ \t]+[^\r\n]*$', 'start', 'end', 'lineanchors');
-            [dFaceLineStartIdx, dFaceLineEndIdx] = SelectObjFaceRecords(charFileText, ...
-                dFaceLineStartIdx, dFaceLineEndIdx, options.charObjObjectNames);
-            [ui32TrianglesIndex, ui32TrianglesTexIndex, ui32TrianglesNormalsIndex] = ...
-                CShapeModel.ParseObjFaceLines_(charFileText, dFaceLineStartIdx, ...
-                dFaceLineEndIdx, bVertFacesOnly);
-
-            % Compact geometry alone; selected texture and normal indices address separate arrays.
-            if ~isempty(options.charObjObjectNames)
-                [dSelectedVertices, ui32SelectedFaces] = ...
-                    CompactShapeMeshVertices(dVerticesCoords.', ui32TrianglesIndex.');
-                dVerticesCoords = dSelectedVertices.';
-                ui32TrianglesIndex = ui32SelectedFaces.';
+            if ~isempty(strShapeMesh.ui32FaceNormalIds)
+                ui32TrianglesNormalsIndex = transpose(strShapeMesh.ui32FaceNormalIds);
             end
-
-            dElapsedTime = toc;
-            fprintf("\nFile obj loaded in %.5g seconds\n", dElapsedTime);
         end
 
     end
 
     methods (Static, Access = private)
-
-        function [ui32TrianglesIndex, ui32TrianglesTexIndex, ui32TrianglesNormalsIndex] = ...
-                ParseObjFaceLines_(charFileText, dFaceLineStartIdx, dFaceLineEndIdx, bVertFacesOnly)
-            %% SIGNATURE
-            % [ui32TrianglesIndex, ui32TrianglesTexIndex, ui32TrianglesNormalsIndex] = ...
-            %     CShapeModel.ParseObjFaceLines_(charFileText, dFaceLineStartIdx, ...
-            %     dFaceLineEndIdx, bVertFacesOnly)
-            % -------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Parse triangular OBJ face records in bounded blocks while preserving source order and optional
-            % texture and normal indices.
-            % -------------------------------------------------------------------------------------------------
-            %% INPUT
-            % charFileText         Complete OBJ text payload.
-            % dFaceLineStartIdx    Start index of each face record in charFileText.
-            % dFaceLineEndIdx      End index of each face record in charFileText.
-            % bVertFacesOnly       True when auxiliary texture and normal indices are not required.
-            % -------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % ui32TrianglesIndex           Vertex indices as a 3-by-F array.
-            % ui32TrianglesTexIndex        Texture-coordinate indices as a 3-by-F array when requested.
-            % ui32TrianglesNormalsIndex    Normal indices as a 3-by-F array when requested.
-            % -------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 21-09-2026  Pietro Califano, Codex gpt-5.6  First implementation.
-            % -------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % None.
-            % -------------------------------------------------------------------------------------------------
-            arguments (Input)
-                charFileText (1,:) char
-                dFaceLineStartIdx (1,:) double
-                dFaceLineEndIdx (1,:) double
-                bVertFacesOnly (1,1) logical
-            end
-            arguments (Output)
-                ui32TrianglesIndex uint32
-                ui32TrianglesTexIndex uint32
-                ui32TrianglesNormalsIndex uint32
-            end
-
-            ui32NumFaces = uint32(numel(dFaceLineStartIdx));
-            assert(numel(dFaceLineEndIdx) == double(ui32NumFaces), ...
-                'CShapeModel:InvalidObjFaceLineBounds', ...
-                'OBJ face line start and end index arrays must have equal lengths.');
-            ui32TrianglesIndex = zeros(0, 3, 'uint32');
-            ui32TrianglesTexIndex = zeros(0, 3, 'uint32');
-            ui32TrianglesNormalsIndex = zeros(0, 3, 'uint32');
-            if ui32NumFaces == uint32(0)
-                return
-            end
-            ui32TrianglesIndex = zeros(3, double(ui32NumFaces), 'uint32');
-
-            % Resolve the uniform face syntax once. Mixed face syntaxes remain
-            % outside the legacy vectorized loader contract.
-            charFirstFace = string(strtrim(charFileText( ...
-                dFaceLineStartIdx(1):dFaceLineEndIdx(1))));
-            bHasTextureIndices = false;
-            bHasNormalIndices = false;
-            if ~isempty(regexp(charFirstFace, '^f\s+\d+//\d+', 'once'))
-                charFaceFormat = 'f %u//%u %u//%u %u//%u\n';
-                ui32ValuesPerFace = uint32(6);
-                ui32VertexValueRows = uint32([1, 3, 5]);
-                ui32NormalValueRows = uint32([2, 4, 6]);
-                ui32TextureValueRows = zeros(1, 0, 'uint32');
-                bHasNormalIndices = true;
-            elseif ~isempty(regexp(charFirstFace, '^f\s+\d+/\d+/\d+', 'once'))
-                charFaceFormat = 'f %u/%u/%u %u/%u/%u %u/%u/%u\n';
-                ui32ValuesPerFace = uint32(9);
-                ui32VertexValueRows = uint32([1, 4, 7]);
-                ui32TextureValueRows = uint32([2, 5, 8]);
-                ui32NormalValueRows = uint32([3, 6, 9]);
-                bHasTextureIndices = true;
-                bHasNormalIndices = true;
-            elseif ~isempty(regexp(charFirstFace, '^f\s+\d+/\d+', 'once'))
-                charFaceFormat = 'f %u/%u %u/%u %u/%u\n';
-                ui32ValuesPerFace = uint32(6);
-                ui32VertexValueRows = uint32([1, 3, 5]);
-                ui32TextureValueRows = uint32([2, 4, 6]);
-                ui32NormalValueRows = zeros(1, 0, 'uint32');
-                bHasTextureIndices = true;
-            else
-                charFaceFormat = 'f %u %u %u\n';
-                ui32ValuesPerFace = uint32(3);
-                ui32VertexValueRows = uint32([1, 2, 3]);
-                ui32TextureValueRows = zeros(1, 0, 'uint32');
-                ui32NormalValueRows = zeros(1, 0, 'uint32');
-            end
-
-            if ~bVertFacesOnly && bHasTextureIndices
-                ui32TrianglesTexIndex = zeros(3, double(ui32NumFaces), 'uint32');
-            end
-            if ~bVertFacesOnly && bHasNormalIndices
-                ui32TrianglesNormalsIndex = zeros(3, double(ui32NumFaces), 'uint32');
-            end
-
-            % Keep each temporary text and numeric payload comfortably below
-            % MATLAB's contiguous-array limits.
-            ui32FaceParseChunkSize = uint32(250000);
-            ui32BlockStart = uint32(1);
-            while ui32BlockStart <= ui32NumFaces
-                ui32BlockEnd = min(ui32BlockStart + ui32FaceParseChunkSize - uint32(1), ui32NumFaces);
-
-                % Do not include object, group, or material records that separate
-                % otherwise contiguous face runs in a parsed text block.
-                if ui32BlockEnd > ui32BlockStart
-                    dFaceLineGaps = dFaceLineStartIdx(double(ui32BlockStart + uint32(1)):double(ui32BlockEnd)) - ...
-                        dFaceLineEndIdx(double(ui32BlockStart):double(ui32BlockEnd - uint32(1)));
-                    dFirstRunBreak = find(dFaceLineGaps > 3.0, 1, 'first');
-                    if ~isempty(dFirstRunBreak)
-                        ui32BlockEnd = ui32BlockStart + uint32(dFirstRunBreak) - uint32(1);
-                    end
-                end
-
-                ui32DestinationColumns = ui32BlockStart:ui32BlockEnd;
-                charFaceBlock = charFileText( ...
-                    dFaceLineStartIdx(double(ui32BlockStart)):dFaceLineEndIdx(double(ui32BlockEnd)));
-                dParsedFaceValues = sscanf(charFaceBlock, charFaceFormat, ...
-                    [double(ui32ValuesPerFace), Inf]);
-
-                ui32ExpectedBlockFaces = ui32BlockEnd - ui32BlockStart + uint32(1);
-                if size(dParsedFaceValues, 2) ~= double(ui32ExpectedBlockFaces)
-                    error('CShapeModel:MalformedObjFaceBlock', ...
-                        ['OBJ face block near face %u contains %u records but ', ...
-                         'the selected syntax parsed %u.'], ...
-                        ui32BlockStart, ui32ExpectedBlockFaces, uint32(size(dParsedFaceValues, 2)));
-                end
-
-                ui32ParsedFaceValues = uint32(dParsedFaceValues);
-                ui32TrianglesIndex(:, double(ui32DestinationColumns)) = ...
-                    ui32ParsedFaceValues(double(ui32VertexValueRows), :);
-                if ~bVertFacesOnly && bHasTextureIndices
-                    ui32TrianglesTexIndex(:, double(ui32DestinationColumns)) = ...
-                        ui32ParsedFaceValues(double(ui32TextureValueRows), :);
-                end
-                if ~bVertFacesOnly && bHasNormalIndices
-                    ui32TrianglesNormalsIndex(:, double(ui32DestinationColumns)) = ...
-                        ui32ParsedFaceValues(double(ui32NormalValueRows), :);
-                end
-                ui32BlockStart = ui32BlockEnd + uint32(1);
-            end
-        end
 
         function TryAddMiceFromWorkspace_()
             cellWorkspaceEnvNames = ["WS_SIMGEARS", "WS_NAVSYS"];

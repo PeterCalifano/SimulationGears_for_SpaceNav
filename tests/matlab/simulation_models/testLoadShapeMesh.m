@@ -169,6 +169,158 @@ classdef testLoadShapeMesh < matlab.unittest.TestCase
             self.verifyError(@() LoadShapeMesh(charMalformedAsciiPath, bRepairMesh=false), ...
                 'LoadShapeMesh:BadAsciiStl');
         end
+
+        function TestEveryTriangleIndexSyntaxReturnsAuxiliaryData(self)
+            % Each triangle syntax gives the same geometry; texture and normal indices follow it.
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            strHeader = ["v 0 0 0"; "v 1 0 0"; "v 1 1 0"; "v 0 1 0"; ...
+                "vt 0 0"; "vt 1 0"; "vt 1 1"; "vt 0 1"; "vn 0 0 1"];
+            strSyntaxes = ["plain", "f 1 2 3", "f 1 3 4"; ...
+                "v_vt", "f 1/1 2/2 3/3", "f 1/1 3/3 4/4"; ...
+                "v_vt_vn", "f 1/1/1 2/2/1 3/3/1", "f 1/1/1 3/3/1 4/4/1"; ...
+                "v_vn", "f 1//1 2//1 3//1", "f 1//1 3//1 4//1"];
+            bHasTexCoordIds = [false, true, true, false];
+            bHasNormalIds = [false, false, true, true];
+
+            for idxSyntax = 1:size(strSyntaxes, 1)
+                charObjPath = fullfile(charFixtureRoot, strSyntaxes(idxSyntax, 1) + ".obj");
+                testLoadShapeMesh.WriteTextFile_(charObjPath, [strHeader; strSyntaxes(idxSyntax, 2:3).']);
+
+                strMesh = LoadShapeMesh(char(charObjPath), bRepairMesh=false, bReadAuxiliary=true);
+
+                self.verifyEqual(strMesh.ui32FaceVertexIds, uint32([1, 2, 3; 1, 3, 4]));
+                self.verifyEqual(strMesh.dVerticesPos, [0, 0, 0; 1, 0, 0; 1, 1, 0; 0, 1, 0]);
+                self.verifyEqual(strMesh.dTexCoords, [0, 0; 1, 0; 1, 1; 0, 1]);
+                self.verifyEqual(strMesh.dNormals, [0, 0, 1]);
+                if bHasTexCoordIds(idxSyntax)
+                    self.verifyEqual(strMesh.ui32FaceTexCoordIds, uint32([1, 2, 3; 1, 3, 4]));
+                else
+                    self.verifyEqual(strMesh.ui32FaceTexCoordIds, zeros(0, 3, 'uint32'));
+                end
+                if bHasNormalIds(idxSyntax)
+                    self.verifyEqual(strMesh.ui32FaceNormalIds, ones(2, 3, 'uint32'));
+                else
+                    self.verifyEqual(strMesh.ui32FaceNormalIds, zeros(0, 3, 'uint32'));
+                end
+            end
+        end
+
+        function TestCrlfFileWithVertexColoursLoadsEveryFace(self)
+            % CRLF line endings and extra vertex values must not drop records.
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            charObjPath = fullfile(charFixtureRoot, 'crlf_colours.obj');
+            testLoadShapeMesh.WriteTextFile_(charObjPath, [ ...
+                "v 0 0 0 0.5 0.5 0.5"; ...
+                "v 1 0 0 0.5 0.5 0.5"; ...
+                "v 1 1 0 0.5 0.5 0.5"; ...
+                "v 0 1 0 0.5 0.5 0.5"; ...
+                "f  1  2  3 "; ...
+                "  f 1 3 4"], sprintf('\r\n'));
+
+            [ui32Faces, dVertices] = CShapeModel.LoadModelFromObj(charObjPath, true);
+
+            self.verifyEqual(ui32Faces, uint32([1, 1; 2, 3; 3, 4]));
+            self.verifyEqual(dVertices, [0, 1, 1, 0; 0, 0, 1, 1; 0, 0, 0, 0]);
+        end
+
+        function TestInterleavedObjectsKeepEveryVertexGroup(self)
+            % Objects that each carry their own vertices must all be read.
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            charObjPath = fullfile(charFixtureRoot, 'interleaved.obj');
+            testLoadShapeMesh.WriteTextFile_(charObjPath, [ ...
+                "o first"; "v 0 0 0"; "v 1 0 0"; "v 0 1 0"; "vt 0 0"; "f 1/1 2/1 3/1"; ...
+                "o second"; "v 0 0 1"; "v 1 0 1"; "v 0 1 1"; "vt 1 1"; "f 4/2 5/2 6/2"]);
+
+            [ui32Faces, dVertices, dTexCoords, ui32TexIds] = ...
+                CShapeModel.LoadModelFromObj(charObjPath, false);
+
+            self.verifyEqual(ui32Faces, uint32([1, 4; 2, 5; 3, 6]));
+            self.verifyEqual(dVertices(3, :), [0, 0, 0, 1, 1, 1]);
+            self.verifyEqual(dTexCoords, [0, 1; 0, 1]);
+            self.verifyEqual(ui32TexIds, uint32([1, 2; 1, 2; 1, 2]));
+        end
+
+        function TestPolygonEndingAFaceRunIsNotTruncated(self)
+            % A polygon after triangles must be triangulated, not cut to its first three indices.
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            charObjPath = fullfile(charFixtureRoot, 'trailing_quad.obj');
+            testLoadShapeMesh.WriteTextFile_(charObjPath, [ ...
+                "v 0 0 0"; "v 1 0 0"; "v 1 1 0"; "v 0 1 0"; "v 0 0 1"; ...
+                "f 1 2 5"; ...
+                "f 1 2 3 4"]);
+
+            strMesh = LoadShapeMesh(charObjPath, bRepairMesh=false);
+            dTriangleArea = testLoadShapeMesh.ComputeTriangleAreas_(strMesh);
+
+            self.verifyEqual(strMesh.ui32NumFaces, uint32(3));
+            self.verifyEqual(sum(dTriangleArea(2:3)), 1.0, 'AbsTol', 1.0e-14);
+        end
+
+        function TestAuxiliaryDataNeedsSourceTriangles(self)
+            % Requests that cannot keep the texture and normal indices valid fail clearly.
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            charPolygonPath = fullfile(charFixtureRoot, 'polygon.obj');
+            testLoadShapeMesh.WriteTextFile_(charPolygonPath, [ ...
+                "v 0 0 0"; "v 1 0 0"; "v 1 1 0"; "v 0 1 0"; "f 1 2 3 4"]);
+            charBadIndexPath = fullfile(charFixtureRoot, 'bad_texture_index.obj');
+            testLoadShapeMesh.WriteTextFile_(charBadIndexPath, [ ...
+                "v 0 0 0"; "v 1 0 0"; "v 0 1 0"; "vt 0 0"; "f 1/1 2/1 3/2"]);
+            charStlPath = fullfile(charFixtureRoot, 'binary.stl');
+            testLoadShapeMesh.WriteBinaryStl_(charStlPath, 'binary');
+
+            self.verifyError(@() LoadShapeMesh(charPolygonPath, bRepairMesh=true, ...
+                bReadAuxiliary=true), 'LoadShapeMesh:RepairWithAuxiliaryDataUnsupported');
+            self.verifyError(@() LoadShapeMesh(charPolygonPath, bRepairMesh=false, ...
+                bReadAuxiliary=true), 'LoadShapeMesh:AuxiliaryDataRequiresTriangles');
+            self.verifyError(@() LoadShapeMesh(charBadIndexPath, bRepairMesh=false, ...
+                bReadAuxiliary=true), 'LoadShapeMesh:BadAuxiliaryIndex');
+            self.verifyError(@() LoadShapeMesh(charStlPath, bRepairMesh=false, ...
+                bReadAuxiliary=true), 'LoadShapeMesh:AuxiliaryDataRequiresObj');
+        end
+
+        function TestTrailingFaceCommentAndSignedIndices(self)
+            % A trailing comment and "+" signs leave the same triangle as plain indices.
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            strVertices = ["v 0 0 0"; "v 1 0 0"; "v 0 1 0"];
+            charCommentPath = fullfile(charFixtureRoot, 'comment.obj');
+            testLoadShapeMesh.WriteTextFile_(charCommentPath, [strVertices; "f 1 2 3 # first face"]);
+            charSignedPath = fullfile(charFixtureRoot, 'signed.obj');
+            testLoadShapeMesh.WriteTextFile_(charSignedPath, [strVertices; "f +1 +2 +3"]);
+
+            strComment = LoadShapeMesh(charCommentPath, bRepairMesh=false);
+            strSigned = LoadShapeMesh(charSignedPath, bRepairMesh=false);
+
+            self.verifyEqual(strComment.ui32FaceVertexIds, uint32([1, 2, 3]));
+            self.verifyEqual(strSigned.ui32FaceVertexIds, uint32([1, 2, 3]));
+            self.verifyError(@() LoadShapeMesh(charSignedPath, bRepairMesh=false, ...
+                bReadAuxiliary=true), 'LoadShapeMesh:AuxiliaryDataRequiresTriangles');
+        end
+
+        function TestAuxiliaryDataWithManyFaceGroups(self)
+            % 10001 faces, each in its own material group, keep their texture indices.
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            dNumFaces = 10001;
+            strGroupedFaces = repmat(["usemtl grey"; "f 1/1 2/2 3/3"], dNumFaces, 1);
+            charObjPath = fullfile(charFixtureRoot, 'groups.obj');
+            testLoadShapeMesh.WriteTextFile_(charObjPath, [ ...
+                "v 0 0 0"; "v 1 0 0"; "v 0 1 0"; "vt 0 0"; "vt 1 0"; "vt 0 1"; strGroupedFaces]);
+
+            strMesh = LoadShapeMesh(charObjPath, bRepairMesh=false, bReadAuxiliary=true);
+
+            self.verifyEqual(strMesh.ui32FaceVertexIds, repmat(uint32([1, 2, 3]), dNumFaces, 1));
+            self.verifyEqual(strMesh.ui32FaceTexCoordIds, repmat(uint32([1, 2, 3]), dNumFaces, 1));
+            self.verifyEqual(strMesh.dTexCoords, [0, 0; 1, 0; 0, 1]);
+        end
+
+        function TestNonFiniteAuxiliaryValuesFailClearly(self)
+            [charFixtureRoot, objCleanup] = testLoadShapeMesh.MakeFixtureRoot_(); %#ok<ASGLU>
+            charObjPath = fullfile(charFixtureRoot, 'nan_texture.obj');
+            testLoadShapeMesh.WriteTextFile_(charObjPath, [ ...
+                "v 0 0 0"; "v 1 0 0"; "v 0 1 0"; "vt 0 0"; "vt nan 0"; "vt 0 1"; "f 1/1 2/2 3/3"]);
+
+            self.verifyError(@() LoadShapeMesh(charObjPath, bRepairMesh=false, ...
+                bReadAuxiliary=true), 'LoadShapeMesh:BadObjAuxiliaryRecord');
+        end
     end
 
     methods (Static, Access = private)
@@ -178,12 +330,16 @@ classdef testLoadShapeMesh < matlab.unittest.TestCase
             objCleanup = onCleanup(@() rmdir(charFixtureRoot, 's'));
         end
 
-        function WriteTextFile_(charFilePath, strLines)
+        function WriteTextFile_(charFilePath, strLines, charLineEnd)
+            % charLineEnd defaults to LF; pass CR LF to write Windows line endings.
+            if nargin < 3
+                charLineEnd = newline;
+            end
             i32FileId = fopen(charFilePath, 'w');
             assert(i32FileId > 0, 'testLoadShapeMesh:OpenFailed', ...
                 'Could not create test fixture: %s', charFilePath);
             objCleanup = onCleanup(@() fclose(i32FileId));
-            fprintf(i32FileId, '%s\n', strLines);
+            fprintf(i32FileId, '%s', join(strLines, string(charLineEnd)) + string(charLineEnd));
             clear objCleanup
         end
 
