@@ -9,6 +9,7 @@ classdef testAttitudeTruthTrajectories < matlab.unittest.TestCase
     % 13-12-2026  Pietro Califano, Codex GPT-6  Add attitude truth trajectory regressions.
     % 13-12-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
     % 13-12-2026  Codex, GPT-6  Cover long-path accuracy and slew timing edge cases.
+    % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Cover the duration-constrained slew.
     % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
@@ -264,6 +265,47 @@ classdef testAttitudeTruthTrajectories < matlab.unittest.TestCase
 
             self.verifyError(@() BuildTrapezoidSlew(eye(3), YawDCM_(0.1), dEpochSec, 1e17, 1e17), ...
                 'BuildTrapezoidSlew:Timing');
+        end
+
+        function durationConstrainedSlew(self)
+            % A 1 rad yaw in exactly 4 s at 0.5 rad/s^2 solves w^2 - 2w + 0.5 = 0: w = 1 - 1/sqrt(2),
+            % ramps of 2 - sqrt(2) s and a 2*sqrt(2) s coast. It ends at 4 s at rest.
+            strSlew = BuildTrapezoidSlew(eye(3), YawDCM_(1), 10, 1, 0.5, 4);
+            self.verifyFalse(strSlew.bSaturated);
+            self.verifyEqual(strSlew.dPeakRate, 1 - 1/sqrt(2), 'AbsTol', 1e-15);
+            self.verifyEqual(strSlew.dRampSec, 2 - sqrt(2), 'AbsTol', 1e-15);
+            self.verifyEqual(strSlew.dCoastSec, 2*sqrt(2), 'AbsTol', 1e-14);
+            self.verifyEqual(strSlew.dEndSec, 14);
+            [dEndDCM, dEndRate] = EvalTrapezoidSlew(strSlew, 14);
+            self.verifyEqual(dEndDCM, YawDCM_(1), 'AbsTol', 1e-15);
+            self.verifyEqual(dEndRate, zeros(3, 1));
+
+            % By symmetry the slew is half done at mid-time; 0.1 s before the end the rate is 0.05 rad/s.
+            self.verifyEqual(EvalTrapezoidSlew(strSlew, 12), YawDCM_(0.5), 'AbsTol', 1e-15);
+            [dLateDCM, dLateRate] = EvalTrapezoidSlew(strSlew, 13.9);
+            self.verifyEqual(dLateRate, [0; 0; 0.05], 'AbsTol', 1e-14);
+            self.verifyEqual(dLateDCM, YawDCM_(1 - 0.5*0.5*0.1^2), 'AbsTol', 1e-14);
+        end
+
+        function durationConstrainedBoundAndSaturation(self)
+            % At theta = a*T^2/4 = 2 rad (a = 0.5 rad/s^2, T = 4 s) the profile is triangular with
+            % peak a*T/2 = 1 rad/s.
+            strTriangle = BuildTrapezoidSlew(eye(3), YawDCM_(2), 0, 2, 0.5, 4);
+            self.verifyFalse(strTriangle.bSaturated);
+            self.verifyEqual(strTriangle.dPeakRate, 1, 'AbsTol', 1e-7);
+            self.verifyEqual(strTriangle.dCoastSec, 0, 'AbsTol', 1e-7);
+            self.verifyEqual(EvalTrapezoidSlew(strTriangle, 4), YawDCM_(2), 'AbsTol', 1e-15);
+
+            % 2.5 rad exceeds a*T^2/4: the record keeps the minimum-time slew of 2*sqrt(5) s.
+            strLong = BuildTrapezoidSlew(eye(3), YawDCM_(2.5), 0, 2, 0.5, 4);
+            self.verifyTrue(strLong.bSaturated);
+            self.verifyEqual(strLong.dDurationSec, 2*sqrt(5), 'AbsTol', 1e-14);
+
+            % A 0.2 rad/s cap is below the 1 - 1/sqrt(2) rad/s that 1 rad in 4 s needs. The minimum-
+            % time slew takes 0.4 s ramps and a 4.6 s coast, 5.4 s in total.
+            strCapped = BuildTrapezoidSlew(eye(3), YawDCM_(1), 0, 0.2, 0.5, 4);
+            self.verifyTrue(strCapped.bSaturated);
+            self.verifyEqual(strCapped.dDurationSec, 5.4, 'AbsTol', 1e-14);
         end
 
         function trapezoidHalfTurnAndBoundary(self)
