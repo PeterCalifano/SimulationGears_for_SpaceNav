@@ -94,6 +94,48 @@ classdef testScenarioDataManifests < matlab.unittest.TestCase
             testCase.verifyTrue(all(isfile(objBennuAssets.charAlbedoMapPaths)));
         end
 
+        function testWriteSpectraQuerySceneRecordsProvenance(testCase)
+            % The query scene must carry provenance, identity and a body instance, with manifest units and frame.
+            charFixtureDir = tempname;
+            mkdir(charFixtureDir);
+            testCase.addTeardown(@() rmdir(charFixtureDir, 's'));
+            charShapePath = fullfile(charFixtureDir, 'fixture.obj');
+            writelines(["v 0 0 0", "v 1 0 0", "v 0 1 0", "f 1 2 3"], charShapePath);
+            charScenePath = fullfile(charFixtureDir, 'scene.yml');
+
+            objAssets = CTargetAssetBundle(charScenarioName="Fixture", charShapeAssetId="fixture_obj", ...
+                charShapePath=charShapePath, charShapeFormat="OBJ", enumShapeInputUnits=EnumLengthUnits.km, ...
+                charBodyFixedFrame="FIXTURE_FIXED");
+            objAssets.writeSpectraQueryScene(charScenePath);
+            strScene = yaml.loadFile(charScenePath);
+            strAsset = strScene.assets{1};
+            strInstance = strScene.instances{1};
+            testCase.verifyEqual(string(strAsset.mesh_model_path), string(charShapePath));
+            testCase.verifyEqual(string(strAsset.preparation.input_unit), "km");
+            testCase.verifyEqual(string(strAsset.preparation.output_unit), "m");
+            testCase.verifyEqual(string(strAsset.preparation.frame), "FIXTURE_FIXED");
+            testCase.verifyTrue(strAsset.preparation.record_provenance);
+            testCase.verifyEqual(string(strAsset.preparation.identity.asset_id), "fixture_obj");
+            testCase.verifyEqual(string(strAsset.preparation.identity.geometry_revision), ...
+                string(ComputeFileSha256(charShapePath)));
+            testCase.verifyEqual(string(strInstance.asset_key), string(strAsset.key));
+            testCase.verifyEqual(double(strInstance.body_instance_id), 1);
+
+            % A manifest hash is the revision; a missing frame name is rejected.
+            objHashed = CTargetAssetBundle(charScenarioName="Fixture", charShapeAssetId="fixture_obj", ...
+                charShapePath=charShapePath, charShapeFormat="obj", enumShapeInputUnits=EnumLengthUnits.m, ...
+                charBodyFixedFrame="FIXTURE_FIXED", charShapeSha256=repmat('a', 1, 64));
+            objHashed.writeSpectraQueryScene(charScenePath);
+            strScene = yaml.loadFile(charScenePath);
+            testCase.verifyEqual(string(strScene.assets{1}.preparation.identity.geometry_revision), ...
+                string(repmat('a', 1, 64)));
+            objNoFrame = CTargetAssetBundle(charScenarioName="Fixture", charShapeAssetId="fixture_obj", ...
+                charShapePath=charShapePath, charShapeFormat="obj", enumShapeInputUnits=EnumLengthUnits.m, ...
+                charBodyFixedFrame="");
+            testCase.verifyError(@() objNoFrame.writeSpectraQueryScene(charScenePath), ...
+                'CTargetAssetBundle:QuerySceneFrame');
+        end
+
         function testResolvePlanetaryBodyAssetBundles(testCase)
             % Check the manifest contract only; installed files are checked by the fetcher.
             for charBody = ["Phobos", "Deimos", "Enceladus", "Mars", "Saturn"]
