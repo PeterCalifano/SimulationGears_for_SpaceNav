@@ -5,6 +5,8 @@ classdef testCSPICEkerLoader < matlab.unittest.TestCase
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 03-08-2026  Pietro Califano, Codex     Add SimulationGears-owned Apophis metakernel coverage.
+    % 14-11-2026  Pietro Califano, Claude Opus 5.5  Route Didymos and Dimorphos to the asset root; check the
+    %                                             installed Hera kernels against Kepler's third law.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % CSPICEkerLoader, MICE
@@ -29,14 +31,15 @@ classdef testCSPICEkerLoader < matlab.unittest.TestCase
         end
 
         function testPlanetaryBodiesUseExternalAssetRoot(testCase)
-            % Moons and planets take their metakernels from the shared asset root, like Eros.
+            % Moons, planets and the Didymos system take their metakernels from the shared asset
+            % root, like Eros. Didymos used the legacy Milani_KERNELS folder before 14 Nov 2026.
             testCase.assumeNotEmpty(which('cspice_furnsh'), 'MICE is required.');
             testCase.addTeardown(@cspice_kclear);
             objFixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
             charOriginalAssetRoot = getenv('SPECTRA_RT_RENDERING_DATA');
             testCase.addTeardown(@setenv, 'SPECTRA_RT_RENDERING_DATA', charOriginalAssetRoot);
             setenv('SPECTRA_RT_RENDERING_DATA', objFixture.Folder);
-            for charBody = ["Phobos", "Deimos", "Enceladus", "Mars", "Saturn"]
+            for charBody = ["Phobos", "Deimos", "Enceladus", "Mars", "Saturn", "Didymos", "Dimorphos"]
                 charMetaFolder = fullfile(objFixture.Folder, 'assets', 'bodies', char(lower(charBody)), 'spice', 'mk');
                 mkdir(charMetaFolder);
                 testCSPICEkerLoader.WriteMinimalMetaKernel_(fullfile(charMetaFolder, 'metakernel.mk'));
@@ -45,6 +48,34 @@ classdef testCSPICEkerLoader < matlab.unittest.TestCase
                 testCase.verifyGreaterThanOrEqual(cspice_ktotal('META'), int32(1), charBody);
                 cspice_kclear();
             end
+        end
+
+        function testInstalledHeraKernelsMatchRegistryMasses(testCase)
+            % Kepler's third law with the registry GMs must give the Dimorphos orbit radius of the
+            % installed Hera kernels; DIMORPHOS_FIXED +X points to Didymos by its FK definition.
+            testCase.assumeNotEmpty(which('cspice_furnsh'), 'MICE is required.');
+            charMetaKernel = ResolveScenarioAssetPath( ...
+                CScenarioRegistry.GetScenarioSpec("Dimorphos").charDefaultSpiceMetaKernelRelativePath);
+            testCase.assumeTrue(isfile(charMetaKernel), 'Hera kernels are not installed in the asset root.');
+            testCase.addTeardown(@cspice_kclear);
+            objLoader = CSPICEkerLoader("", EnumScenarioName.Dimorphos, false); %#ok<NASGU>
+
+            % Two epochs 4 h apart inside the flp_000007 window (2026-07-01 to 2027-07-01); the
+            % orbit is circular and 4 h is about 2.2 rad of the 11.4 h period.
+            dEpochs = cspice_str2et('2027-01-15 00:00:00 TDB') + [0, 4 * 3600];
+            dRelPos_km = cspice_spkpos('DIMORPHOS', dEpochs, 'J2000', 'NONE', 'DIDYMOS');
+            dRadius_km = vecnorm(dRelPos_km, 2, 1);
+            dAngle_rad = atan2(norm(cross(dRelPos_km(:, 1), dRelPos_km(:, 2))), dRelPos_km(:, 1)' * dRelPos_km(:, 2));
+            dMeanMotion_rads = dAngle_rad / (dEpochs(2) - dEpochs(1));
+
+            dSystemGM_km3s2 = CScenarioRegistry.GetScenarioSpec("Didymos", charLengthUnits="km").dGravParam + ...
+                CScenarioRegistry.GetScenarioSpec("Dimorphos", charLengthUnits="km").dGravParam;
+            dKeplerRadius_km = (dSystemGM_km3s2 / dMeanMotion_rads^2)^(1/3);
+            testCase.verifyEqual(mean(dRadius_km), dKeplerRadius_km, RelTol=0.01);
+
+            dDCM_FixedFromJ2000 = cspice_pxform('J2000', 'DIMORPHOS_FIXED', dEpochs(1));
+            testCase.verifyEqual(dDCM_FixedFromJ2000 * (-dRelPos_km(:, 1) / dRadius_km(1)), [1; 0; 0], AbsTol=1e-9);
+            cspice_kclear();
         end
 
         function testApophisUsesRegistryOwnedDataRoot(testCase)

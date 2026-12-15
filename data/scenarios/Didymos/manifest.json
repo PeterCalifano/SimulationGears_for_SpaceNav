@@ -16,6 +16,116 @@
   "default_shape_asset_id": "didymos_detailed_boulders_obj",
   "assets": [
     {
+      "asset_id": "naif0012_lsk",
+      "asset_type": "spice",
+      "local_path": "assets/common/spice/lsk/naif0012.tls",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/lsk/",
+      "download_url": "",
+      "sha256": "f15293b0747e5fb01a865596281cb0534f7c77274e78184bd64260cc92be3706",
+      "size_gb": 5.409e-06,
+      "fidelity": "naif_generic_current_crlf_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "gm_de440_pck",
+      "asset_type": "spice",
+      "local_path": "assets/common/spice/pck/gm_de440.tpc",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc",
+      "sha256": "924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140",
+      "size_gb": 1.2406e-05,
+      "fidelity": "naif_generic_current",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "pck00011_pck",
+      "asset_type": "spice",
+      "local_path": "assets/common/spice/pck/pck00011.tpc",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc",
+      "sha256": "3dff7b1dbeceaa01f25467767d3fa25816051c85d162d1edf04acb310ee28bb1",
+      "size_gb": 0.000131226,
+      "fidelity": "naif_generic_current",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "de440s_spk",
+      "asset_type": "spice",
+      "local_path": "assets/common/spice/spk/de440s.bsp",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp",
+      "sha256": "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2",
+      "size_gb": 0.032726016,
+      "fidelity": "naif_generic_current",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "hera_v16_fk",
+      "asset_type": "spice",
+      "local_path": "assets/spacecraft/hera/spice/fk/hera_v16.tf",
+      "source_url": "https://spiftp.esac.esa.int/data/SPICE/HERA/kernels/fk/",
+      "download_url": "",
+      "sha256": "7f4e08204b9004631aba3278efa794a02f5cba7069424d7fc2eccd148b247bc9",
+      "size_gb": 6.9348e-05,
+      "fidelity": "esa_hera_skd_v182_local_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "hera_didymos_v06_pck",
+      "asset_type": "spice",
+      "local_path": "assets/spacecraft/hera/spice/pck/hera_didymos_v06.tpc",
+      "source_url": "https://spiftp.esac.esa.int/data/SPICE/HERA/kernels/pck/",
+      "download_url": "",
+      "sha256": "1b3ff24b8bb5a73ab5c099e3b2c1139fcb0c343e853c48813a590104cd2b43ea",
+      "size_gb": 4.5e-06,
+      "fidelity": "esa_hera_skd_v182_local_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "didymos_hor_000101_500101_spk",
+      "asset_type": "spice",
+      "local_path": "assets/spacecraft/hera/spice/spk/didymos_hor_000101_500101_v01.bsp",
+      "source_url": "https://spiftp.esac.esa.int/data/SPICE/HERA/kernels/spk/",
+      "download_url": "",
+      "sha256": "df52152a2ada200b76cc3fa16239306933ffe7b01be0eadd17ad35dfbab57578",
+      "size_gb": 0.000661504,
+      "fidelity": "esa_hera_skd_v182_local_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "didymos_flp_000007_spk",
+      "asset_type": "spice",
+      "local_path": "assets/spacecraft/hera/spice/spk/didymos_flp_000007_260701_270701_v01.bsp",
+      "source_url": "https://spiftp.esac.esa.int/data/SPICE/HERA/kernels/spk/",
+      "download_url": "",
+      "sha256": "8ad9710ffd6e999b97c10d83cfa1b9708e103233fcff23ef3ffb446bc1519891",
+      "size_gb": 0.032913408,
+      "fidelity": "esa_hera_skd_v182_local_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "dimorphos_flp_000007_spk",
+      "asset_type": "spice",
+      "local_path": "assets/spacecraft/hera/spice/spk/dimorphos_flp_000007_260701_270701_v01.bsp",
+      "source_url": "https://spiftp.esac.esa.int/data/SPICE/HERA/kernels/spk/",
+      "download_url": "",
+      "sha256": "da1bbe63123842f35a8bfee7973a4ee57328d7402692dd3fd1dc53c88d7f2fbd",
+      "size_gb": 0.032913408,
+      "fidelity": "esa_hera_skd_v182_local_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "didymos_spice_metakernel",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/didymos/spice/mk/metakernel.mk",
+      "source_url": "local: relative paths to the kernels declared in this manifest",
+      "download_url": "",
+      "sha256": "9f68bdcd901754ee1b9c121e84c0c8512d26a6ab857f75f1eb4221516de3edca",
+      "size_gb": 1.655e-06,
+      "fidelity": "local_metakernel",
+      "required_for_shape_runnable": false
+    },
+    {
       "asset_id": "hera_didymain_06650mm_dsk",
       "asset_type": "shape",
       "local_path": "assets/bodies/didymos/shape/g_06650mm_rad_obj_didb_0000n00000_v001.bds",
@@ -27,7 +137,7 @@
       "required_for_shape_runnable": false,
       "content_format": "dsk",
       "input_units": "km",
-      "body_fixed_frame": "IAU_DIDYMOS",
+      "body_fixed_frame": "DIDYMOS_FIXED",
       "load_materials": false
     },
     {
@@ -42,7 +152,7 @@
       "required_for_shape_runnable": true,
       "content_format": "obj",
       "input_units": "km",
-      "body_fixed_frame": "IAU_DIDYMOS",
+      "body_fixed_frame": "DIDYMOS_FIXED",
       "load_materials": false
     },
     {
@@ -57,7 +167,7 @@
       "required_for_shape_runnable": false,
       "content_format": "obj",
       "input_units": "km",
-      "body_fixed_frame": "IAU_DIMORPHOS",
+      "body_fixed_frame": "DIMORPHOS_FIXED",
       "load_materials": false,
       "asset_role": "companion_shape"
     },

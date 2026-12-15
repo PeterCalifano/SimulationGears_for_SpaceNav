@@ -77,7 +77,7 @@
       "asset_type": "albedo",
       "local_path": "assets/bodies/eros/appearance/albedo/eros_albedo_550nm_linear.png",
       "source_url": "https://astrogeology.usgs.gov/search/map/near_msi_albedo_mosaics",
-      "download_url": "https://asc-pds-individual-investigations.s3.us-west-2.amazonaws.com/eros_global-albedo-maps_golish_2023/eros_global-albedo-maps_golish_2023.zip",
+      "download_url": "",
       "sha256": "e3f44f89e690a918971f69d52d84c6ff31a969d06a4443b452613404bef5986b",
       "size_gb": 0.022744983,
       "fidelity": "normal_albedo_to_linear_lambertian",

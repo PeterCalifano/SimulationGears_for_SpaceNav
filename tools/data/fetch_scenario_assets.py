@@ -704,8 +704,9 @@ def write_acquisition_receipt(plan: AssetPlan, compressed_sha256: str = "") -> P
         "retrieved_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "bytes": plan.local_path.stat().st_size if plan.local_path.is_file() else None,
         "sha256": sha256_file(plan.local_path) if plan.local_path.is_file() else "",
-        "manifest_sha256": plan.sha256,
+        "expected_sha256": plan.sha256,
         "manifest": str(plan.manifest_path),
+        "manifest_sha256": sha256_file(plan.manifest_path),
     }
     if compressed_sha256:
         receipt["compressed_sha256"] = compressed_sha256
@@ -800,15 +801,15 @@ def fetch_direct_file(plan: AssetPlan, overwrite: bool) -> None:
     """
 
     plan.local_path.parent.mkdir(parents=True, exist_ok=True)
-    if plan.local_path.exists() and overwrite:
-        remove_existing_path(plan.local_path)
-
     with tempfile.NamedTemporaryFile(delete=False, dir=plan.local_path.parent, prefix=plan.local_path.name + ".") as tmp_file:
         tmp_path = Path(tmp_file.name)
 
+    # Replace an existing asset only after the download passes verification.
     try:
         download_to_path(plan.download_url, tmp_path)
         verify_asset(plan, tmp_path)
+        if plan.local_path.exists() and overwrite:
+            remove_existing_path(plan.local_path)
         install_temporary_file(tmp_path, plan.local_path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -848,7 +849,7 @@ def fetch_archive_asset(plan: AssetPlan, overwrite: bool) -> str:
             )
 
         if plan.payload.get("archive_member"):
-            extract_archive_member(archive_path, str(plan.payload["archive_member"]), plan.local_path, overwrite)
+            extract_archive_member(plan, archive_path, str(plan.payload["archive_member"]), overwrite)
         else:
             unpack_to = resolve_local_asset_path(
                 plan.assets_root,
@@ -860,23 +861,21 @@ def fetch_archive_asset(plan: AssetPlan, overwrite: bool) -> str:
     return actual_sha256
 
 
-def extract_archive_member(archive_path: Path, member_name: str, local_path: Path, overwrite: bool) -> None:
-    """Extract one declared ZIP member to a final local path.
+def extract_archive_member(plan: AssetPlan, archive_path: Path, member_name: str, overwrite: bool) -> None:
+    """Extract one declared ZIP member, verify it, then install it at the plan's local path.
 
     Args:
+        plan: Resolved asset work item; its ``local_path`` receives the member.
         archive_path: Downloaded ZIP archive.
         member_name: Exact member name expected inside the archive.
-        local_path: Final local path for the extracted file.
         overwrite: Replace an existing destination.
 
     Raises:
-        FetchError: If the declared member is absent.
+        FetchError: If the declared member is absent or fails verification.
     """
 
+    local_path = plan.local_path
     local_path.parent.mkdir(parents=True, exist_ok=True)
-    if local_path.exists() and overwrite:
-        remove_existing_path(local_path)
-
     with zipfile.ZipFile(archive_path) as archive:
         if member_name not in archive.namelist():
             raise FetchError(f"Archive {archive_path} does not contain declared member {member_name}.")
@@ -886,7 +885,11 @@ def extract_archive_member(archive_path: Path, member_name: str, local_path: Pat
             shutil.copyfileobj(source, target)
             tmp_path = Path(target.name)
 
+    # Replace an existing asset only after the member passes verification.
     try:
+        verify_asset(plan, tmp_path)
+        if local_path.exists() and overwrite:
+            remove_existing_path(local_path)
         install_temporary_file(tmp_path, local_path)
     except Exception:
         tmp_path.unlink(missing_ok=True)

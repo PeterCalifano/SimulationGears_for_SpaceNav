@@ -8,11 +8,12 @@ classdef EnumScenarioName < uint32
 % 30-06-2025    Pietro Califano     Extend to support new version of generation programs.
 % 01-07-2026    Pietro Califano     Add first-class tagged small-body scenarios.
 % 07-11-2026    Pietro Califano, Claude Opus 5.5  Append Phobos, Deimos, Enceladus and Saturn; existing values unchanged.
+% 14-11-2026    Pietro Califano, Claude Opus 5.5  Append Dimorphos; existing values unchanged.
 % -------------------------------------------------------------------------------------------------------------
 %% ENUMERATIONS
 % Didymos, Itokawa, Eros, Bennu, Apophis, ApophisElongated, Moon, Mars,
 % Ceres, Earth, FromShape, NotDefined, Arrokoth, Comet67P, Toutatis, Phobos,
-% Deimos, Enceladus, Saturn.
+% Deimos, Enceladus, Saturn, Dimorphos.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % [-]
@@ -39,6 +40,7 @@ enumeration
     Deimos (18)
     Enceladus (19)
     Saturn (20)
+    Dimorphos (21)
 end
 
 end

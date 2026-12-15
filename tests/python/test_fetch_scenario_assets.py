@@ -219,6 +219,10 @@ class FetchScenarioAssetsCliTest(unittest.TestCase):
         self.assertEqual(receipt["local_path"], "assets/fixture_a/shape/triangle.obj")
         self.assertEqual(receipt["sha256"], hashlib.sha256(self._destination_path().read_bytes()).hexdigest())
         self.assertEqual(receipt["bytes"], self._destination_path().stat().st_size)
+        manifest_path = self.data_root / "scenarios" / PRIMARY_SCENARIO / "manifest.json"
+        self.assertEqual(receipt["manifest_sha256"], hashlib.sha256(manifest_path.read_bytes()).hexdigest())
+        self.assertEqual(receipt["expected_sha256"],
+                         hashlib.sha256((SOURCE_ROOT / "triangle.tab").read_bytes()).hexdigest())
         current_umask = os.umask(0)
         os.umask(current_umask)
         self.assertEqual(self._destination_path().stat().st_mode & 0o777, 0o666 & ~current_umask)
@@ -272,6 +276,34 @@ class FetchScenarioAssetsCliTest(unittest.TestCase):
         result = self._run_script("--scenario", PRIMARY_SCENARIO, "--overwrite")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Archive checksum mismatch", result.stderr)
+
+    def test_failed_overwrite_keeps_the_installed_asset(self) -> None:
+        """A download or archive member that fails verification leaves the installed file intact."""
+        installed_bytes = (SOURCE_ROOT / "triangle.tab").read_bytes()
+        destination_path = self._destination_path()
+        destination_path.parent.mkdir(parents=True)
+        destination_path.write_bytes(installed_bytes)
+
+        # Direct download: the non-OBJ payload fails the content check.
+        self._update_asset(PRIMARY_ASSET, download_url=(SOURCE_ROOT / "not_obj.tab").resolve().as_uri(),
+                           sha256="")
+        result = self._run_script("--scenario", PRIMARY_SCENARIO, "--overwrite")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("wavefront_obj", result.stderr)
+        self.assertEqual(destination_path.read_bytes(), installed_bytes)
+
+        # Archive member: the member fails the pinned payload checksum.
+        archive_path = self.data_root.parent / "fixture.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.write(SOURCE_ROOT / "not_obj.tab", "nested/triangle.obj")
+        self._update_asset(PRIMARY_ASSET, download_url=archive_path.as_uri(),
+                           archive_member="nested/triangle.obj",
+                           sha256=hashlib.sha256(installed_bytes).hexdigest())
+        result = self._run_script("--scenario", PRIMARY_SCENARIO, "--overwrite")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Checksum mismatch", result.stderr)
+        self.assertEqual(destination_path.read_bytes(), installed_bytes)
+        self.assertEqual(sorted(path.name for path in destination_path.parent.iterdir()), ["triangle.obj"])
 
     def test_asset_root_defaults_to_rendering_data_environment(self) -> None:
         """Read manifests from the data root and write payloads under SPECTRA_RT_RENDERING_DATA."""

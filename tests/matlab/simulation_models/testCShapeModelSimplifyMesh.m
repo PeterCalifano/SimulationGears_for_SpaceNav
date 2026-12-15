@@ -319,30 +319,55 @@ classdef testCShapeModelSimplifyMesh < matlab.unittest.TestCase
             testCase.verifyFalse(strMetadata.strPhysicalMetadata.bHasPhysicalMetadata);
         end
 
-        function testDefineShapeModelMoonDefaultShapeUsesSimGearsDataRoot(testCase)
+        function testDefineShapeModelBodyWithoutManifestNeedsExplicitShape(testCase)
+            % The Moon has no data manifest: loading needs an explicit shape, metadata does not.
             fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charDataRootPath = fullfile(string(fixture.Folder), "simgears_data");
-            charBpyRootPath = fullfile(string(fixture.Folder), "render_root");
-            charObjPath = fullfile(charDataRootPath, "scenarios", "S6_Moon", "Moon.obj");
-            mkdir(fileparts(charObjPath));
-            mkdir(charBpyRootPath);
-
+            charObjPath = fullfile(string(fixture.Folder), "moon_shape.obj");
             [ui32Faces, dVerts] = testCShapeModelSimplifyMesh.buildIcosphere_(uint32(1));
             testCShapeModelSimplifyMesh.writeObjFile_(charObjPath, ui32Faces, dVerts);
 
-            [objShapeModel, ~, strMetadata] = DefineShapeModel("Moon", charDataRootPath, charBpyRootPath, ...
-                charOutputLengthUnits="m", ...
-                bInitSphericalHarmonicsGravityData=false);
+            testCase.verifyError(@() DefineShapeModel("Moon", "", "", ...
+                bInitSphericalHarmonicsGravityData=false), "DefineShapeModel:NoShapeSource");
 
+            [objMetadataOnly, ~, strMetadataOnly] = DefineShapeModel("Moon", "", "", ...
+                bLoadShapeModel=false, ...
+                bInitSphericalHarmonicsGravityData=false);
+            testCase.verifyFalse(objMetadataOnly.hasData());
+            testCase.verifyEmpty(strMetadataOnly.objTargetAssetBundle);
+
+            [objShapeModel, ~, strMetadata] = DefineShapeModel("Moon", "", "", ...
+                charOutputLengthUnits="m", ...
+                charShapeModelInputUnits="km", ...
+                charShapeModelObjPath=string(charObjPath), ...
+                bInitSphericalHarmonicsGravityData=false);
             testCase.verifyTrue(objShapeModel.hasData());
             testCase.verifyEqual(string(strMetadata.charShapeModelObjPath), string(charObjPath));
             testCase.verifyEqual(max(objShapeModel.dVerticesPos, [], "all"), ...
                 1000.0 * max(dVerts, [], "all"), "RelTol", 1e-14);
         end
 
+        function testDefineShapeModelReportsUnitsOfExplicitShape(testCase)
+            % Phobos has a km manifest; an explicit metre OBJ is read and reported in metres.
+            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charObjPath = fullfile(string(fixture.Folder), "phobos_shape_m.obj");
+            [ui32Faces, dVerts] = testCShapeModelSimplifyMesh.buildIcosphere_(uint32(1));
+            testCShapeModelSimplifyMesh.writeObjFile_(charObjPath, ui32Faces, dVerts);
+
+            [objShapeModel, ~, strMetadata] = DefineShapeModel("Phobos", "", "", ...
+                charOutputLengthUnits="km", ...
+                charShapeModelInputUnits="m", ...
+                charShapeModelObjPath=string(charObjPath), ...
+                bInitSphericalHarmonicsGravityData=false);
+
+            testCase.verifyEqual(strMetadata.objTargetAssetBundle.enumShapeInputUnits, EnumLengthUnits.km);
+            testCase.verifyEqual(string(strMetadata.charShapeModelInputUnits), "m");
+            testCase.verifyEqual(max(objShapeModel.dVerticesPos, [], "all"), ...
+                max(dVerts, [], "all") / 1000.0, "RelTol", 1e-14);
+        end
+
         function testCspiceShapeLoadFailsClearlyWhenMiceIsUnavailable(testCase)
             charOriginalPath = path;
-            objPathCleanup = onCleanup(@() path(charOriginalPath)); %#ok<NASGU>
+            objPathCleanup = onCleanup(@() path(charOriginalPath));
             testCShapeModelSimplifyMesh.removeMicePathEntries_();
             objEnvCleanup = testCShapeModelSimplifyMesh.preserveWorkspaceEnv_(); %#ok<NASGU>
             setenv("WS_SIMGEARS", "");
@@ -360,7 +385,7 @@ classdef testCShapeModelSimplifyMesh < matlab.unittest.TestCase
             testCShapeModelSimplifyMesh.writeFakeMiceInstall_(charNavSysRoot, "FakeMice:FromNavSys");
 
             charOriginalPath = path;
-            objPathCleanup = onCleanup(@() path(charOriginalPath)); %#ok<NASGU>
+            objPathCleanup = onCleanup(@() path(charOriginalPath));
             testCShapeModelSimplifyMesh.removeMicePathEntries_();
             objEnvCleanup = testCShapeModelSimplifyMesh.preserveWorkspaceEnv_(); %#ok<NASGU>
             setenv("WS_SIMGEARS", char(charSimGearsRoot));
@@ -378,7 +403,7 @@ classdef testCShapeModelSimplifyMesh < matlab.unittest.TestCase
             testCShapeModelSimplifyMesh.writeFakeMiceInstall_(charNavSysRoot, "FakeMice:FromNavSys");
 
             charOriginalPath = path;
-            objPathCleanup = onCleanup(@() path(charOriginalPath)); %#ok<NASGU>
+            objPathCleanup = onCleanup(@() path(charOriginalPath));
             testCShapeModelSimplifyMesh.removeMicePathEntries_();
             objEnvCleanup = testCShapeModelSimplifyMesh.preserveWorkspaceEnv_(); %#ok<NASGU>
             setenv("WS_SIMGEARS", "");
@@ -490,10 +515,12 @@ classdef testCShapeModelSimplifyMesh < matlab.unittest.TestCase
         end
 
         function testDefineShapeModelMissingManifestShapeFailsEarly(testCase)
+            % The tracked manifest names the shape, but the empty asset root does not hold it.
             fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
 
             try
-                DefineShapeModel("Arrokoth", string(fixture.Folder), "", ...
+                DefineShapeModel("Arrokoth", "", "", ...
+                    charAssetRootPath=string(fixture.Folder), ...
                     bInitSphericalHarmonicsGravityData=false);
                 testCase.verifyTrue(false, "Expected missing shape asset error.");
             catch objException
@@ -515,7 +542,7 @@ classdef testCShapeModelSimplifyMesh < matlab.unittest.TestCase
             [ui32Faces, dVerts] = testCShapeModelSimplifyMesh.buildIcosphere_(uint32(1));
             testCShapeModelSimplifyMesh.writeObjFile_(charObjPath, ui32Faces, dVerts);
 
-            [objApophis, strBpyPaths, strApophisMetadata] = DefineShapeModel(EnumScenarioName.ApophisElongated, ...
+            [objApophis, ~, strApophisMetadata] = DefineShapeModel(EnumScenarioName.ApophisElongated, ...
                 string(fixture.Folder), string(fixture.Folder), ...
                 charOutputLengthUnits="m", ...
                 charShapeModelObjPath=string(charObjPath), ...
@@ -525,7 +552,6 @@ classdef testCShapeModelSimplifyMesh < matlab.unittest.TestCase
             testCase.verifyEqual(string(objApophis.charModelName), "ApophisElongated");
             testCase.verifyEqual(strApophisMetadata.enumScenarioName, EnumScenarioName.ApophisElongated);
             testCase.verifyEqual(string(strApophisMetadata.charCanonicalTargetName), "ApophisElongated");
-            testCase.verifyTrue(contains(string(strBpyPaths.charBlenderModelPath), "Elongated"));
         end
 
         function testDefineShapeModelRejectsLegacySwitchAndItokawaModified(testCase)
@@ -662,7 +688,7 @@ classdef testCShapeModelSimplifyMesh < matlab.unittest.TestCase
             fid = fopen(char(charObjPath), "w");
             assert(fid ~= -1, "testCShapeModelSimplifyMesh:FileOpenFailed", ...
                 "Failed to create temporary OBJ file: %s", char(charObjPath));
-            cleanupObj = onCleanup(@() fclose(fid)); %#ok<NASGU>
+            cleanupObj = onCleanup(@() fclose(fid));
 
             for idVert = 1:size(dVerts, 1)
                 fprintf(fid, "v %.16g %.16g %.16g\n", dVerts(idVert, 1), dVerts(idVert, 2), dVerts(idVert, 3));

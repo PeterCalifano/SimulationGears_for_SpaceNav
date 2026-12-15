@@ -11,6 +11,8 @@ classdef CScenarioRegistry
 %% CHANGELOG
 % 07-11-2026  Pietro Califano, Claude Opus 5.5  Register Phobos, Deimos, Enceladus and Saturn; give Mars
 %                                             manifest assets and the JGMRO_120G degree-16 field.
+% 14-11-2026  Pietro Califano, Claude Opus 5.5  Register Dimorphos; give Didymos the Hera v182 metakernel and
+%                                             its DIDYMOS_FIXED frame (IAU_DIDYMOS is defined by no kernel).
 % 28-10-2026  Pietro Califano, Codex (GPT-6)  Resolve optional Eros kernels through the generic asset-root loader.
 % 28-10-2026  Pietro Califano, Codex (GPT-6)  Select the audited repaired Bennu asset without replacing its original.
 % 21-09-2026  Pietro Califano, Codex gpt-5.6  Route canonical target shapes through shared external assets.
@@ -36,7 +38,7 @@ methods (Static, Access = public)
     function cellScenarioNames = ListSupportedScenarios()
         cellScenarioNames = ["Apophis", "ApophisElongated", "Itokawa", ...
             "Bennu", "Didymos", "Eros", "Arrokoth", "Comet67P", "Toutatis", ...
-            "Phobos", "Deimos", "Enceladus", "Saturn", ...
+            "Phobos", "Deimos", "Enceladus", "Saturn", "Dimorphos", ...
             "Moon", "Mars", "Ceres", "Earth", "FromShape", "NotDefined"];
     end
 
@@ -124,15 +126,39 @@ methods (Static, Access = public)
                 strSpec.cellTags = {"shape_runnable", "spice_dsk"};
                 strSpec.charConfidence = "medium";
                 strSpec.charSPICETargetName = "DIDYMOS";
-                strSpec.charTargetFixedFrame = "IAU_DIDYMOS";
+                % Frames and kernels from the ESA Hera set v182 (hera_v16.tf, hera_didymos_v06.tpc).
+                strSpec.charTargetFixedFrame = "DIDYMOS_FIXED";
                 strSpec.dGravParam_m3s2 = 3.540000000000000e+01;
                 strSpec.dReferenceRadius_m = 3.551500000000000e+02;
                 strSpec.dShapeReferenceSize_m = 3.551500000000000e+02;
                 strSpec.dEllipsoidAxes_m = [3.951000000000000e+02, 3.951000000000000e+02, 3.551500000000000e+02];
                 strSpec.charShapeSourceType = "obj";
                 strSpec.charDefaultShapeAssetId = "didymos_detailed_boulders_obj";
+                strSpec.charDefaultSpiceMetaKernelRelativePath = fullfile("assets", "bodies", "didymos", ...
+                    "spice", "mk", "metakernel.mk");
                 strSpec.charDefaultShapeRelativePath = fullfile("assets", "bodies", "didymos", "shape", ...
                     "didymos_generated_v1_km.obj");
+                strSpec.bHasGravityDefaults = true;
+            case "Dimorphos"
+                strSpec.cellAliases = {"Dimorphos", "Didymoon"};
+                strSpec.cellTags = {"shape_runnable", "spice_dsk"};
+                strSpec.charConfidence = "medium";
+                strSpec.charSPICETargetName = "DIMORPHOS";
+                % Two-vector frame of hera_v16.tf: +X points from Dimorphos to Didymos.
+                strSpec.charTargetFixedFrame = "DIMORPHOS_FIXED";
+                % Daly et al. 2023, Nature 616, Table 1: mass 4.3e9 kg from the DART volume and an
+                % assumed density of 2400 kg/m^3 (not measured); volume-equivalent diameter 151 m.
+                strSpec.dGravParam_m3s2 = 2.870000000000000e-01;
+                strSpec.dReferenceRadius_m = 7.550000000000000e+01;
+                strSpec.dShapeReferenceSize_m = 7.550000000000000e+01;
+                % Hera PCK hera_didymos_v06.tpc radii.
+                strSpec.dEllipsoidAxes_m = [8.950000000000000e+01, 8.450000000000000e+01, 5.750000000000000e+01];
+                strSpec.charShapeSourceType = "obj";
+                strSpec.charDefaultShapeAssetId = "dimorphos_detailed_boulders_obj";
+                strSpec.charDefaultSpiceMetaKernelRelativePath = fullfile("assets", "bodies", "dimorphos", ...
+                    "spice", "mk", "metakernel.mk");
+                strSpec.charDefaultShapeRelativePath = fullfile("assets", "bodies", "dimorphos", "shape", ...
+                    "dimorphos_maps_km.obj");
                 strSpec.bHasGravityDefaults = true;
             case "Eros"
                 strSpec.cellAliases = {"Eros", "433 Eros", "(433) Eros"};
@@ -427,6 +453,8 @@ methods (Static, Access = private)
                 charCanonicalName = "Bennu";
             case {'didymos', 'dydimos', 'didymoshera'}
                 charCanonicalName = "Didymos";
+            case {'dimorphos', 'didymoon'}
+                charCanonicalName = "Dimorphos";
             case {'eros', '433eros'}
                 charCanonicalName = "Eros";
             case {'arrokoth', '486958arrokoth', '2014mu69', 'ultimathule'}
@@ -473,6 +501,8 @@ methods (Static, Access = private)
                 enumScenarioName = EnumScenarioName.Bennu;
             case "Didymos"
                 enumScenarioName = EnumScenarioName.Didymos;
+            case "Dimorphos"
+                enumScenarioName = EnumScenarioName.Dimorphos;
             case "Eros"
                 enumScenarioName = EnumScenarioName.Eros;
             case "Arrokoth"
@@ -542,7 +572,7 @@ methods (Static, Access = private)
     function strSpec = AttachDataManifestPathIfTracked_(strSpec)
         cellManifestBackedScenarios = ["Apophis", "ApophisElongated", "Itokawa", "Bennu", ...
             "Didymos", "Eros", "Arrokoth", "Comet67P", "Toutatis", ...
-            "Phobos", "Deimos", "Enceladus", "Mars", "Saturn"];
+            "Phobos", "Deimos", "Enceladus", "Mars", "Saturn", "Dimorphos"];
         if any(string(strSpec.charCanonicalName) == cellManifestBackedScenarios)
             strSpec.charDataManifestRelativePath = fullfile("scenarios", ...
                 string(strSpec.charCanonicalName), "manifest.json");

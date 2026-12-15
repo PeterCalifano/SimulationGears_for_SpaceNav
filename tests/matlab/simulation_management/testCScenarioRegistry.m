@@ -1,4 +1,7 @@
 classdef testCScenarioRegistry < matlab.unittest.TestCase
+    % Registry contract tests: the registry exists to return these published constants and asset
+    % paths, so asserting the stored values catches accidental edits.
+
     methods (Test)
         function testErosOwnsKernelPathAndPreservesCampaignRoutes(testCase)
             strEros = CScenarioRegistry.GetScenarioSpec("Eros");
@@ -64,7 +67,7 @@ classdef testCScenarioRegistry < matlab.unittest.TestCase
             strItokawa = CScenarioRegistry.GetScenarioSpec("Itokawa");
 
             testCase.verifyEqual(string(strApophis.charDefaultSpiceMetaKernelRelativePath), ...
-                fullfile("scenarios", "Apophis", "assets", "spice", "mk", "metakernel.mk"));
+                fullfile("assets", "bodies", "apophis", "spice", "mk", "metakernel.mk"));
             testCase.verifyEqual(string(strItokawa.charDefaultSpiceMetaKernelRelativePath), "");
         end
 
@@ -154,6 +157,30 @@ classdef testCScenarioRegistry < matlab.unittest.TestCase
             end
             testCase.verifyEqual(CScenarioRegistry.ResolveScenario("Mars I"), EnumScenarioName.Phobos);
             testCase.verifyEqual(CScenarioRegistry.ResolveScenario("Saturn II"), EnumScenarioName.Enceladus);
+        end
+
+        function testDidymosSystemUsesHeraKernels(testCase)
+            % Dimorphos is appended (execution plans store the numeric values); both bodies use
+            % the ESA Hera frames and their own metakernels.
+            testCase.verifyEqual(uint32(CScenarioRegistry.ResolveScenario("Dimorphos")), uint32(21));
+            testCase.verifyEqual(uint32(CScenarioRegistry.ResolveScenario("Didymos")), uint32(1));
+            testCase.verifyEqual(CScenarioRegistry.ResolveScenario("Didymoon"), EnumScenarioName.Dimorphos);
+
+            cellNames = ["Didymos", "Dimorphos"];
+            cellFrames = ["DIDYMOS_FIXED", "DIMORPHOS_FIXED"];
+            for ui32NameIdx = uint32(1):uint32(numel(cellNames))
+                strSpec = CScenarioRegistry.GetScenarioSpec(cellNames(ui32NameIdx));
+                testCase.verifyEqual(string(strSpec.charSPICETargetName), upper(cellNames(ui32NameIdx)));
+                testCase.verifyEqual(string(strSpec.charTargetFixedFrame), cellFrames(ui32NameIdx));
+                testCase.verifyEqual(string(strSpec.charDefaultSpiceMetaKernelRelativePath), ...
+                    string(fullfile("assets", "bodies", lower(cellNames(ui32NameIdx)), "spice", "mk", "metakernel.mk")));
+            end
+
+            % Daly et al. 2023: mass 4.3e9 kg, volume-equivalent diameter 151 m; Hera PCK radii.
+            strDimorphos = CScenarioRegistry.GetScenarioSpec("Dimorphos", charLengthUnits="km");
+            testCase.verifyEqual(strDimorphos.dGravParam, 2.87e-10, RelTol=1e-14);
+            testCase.verifyEqual(strDimorphos.dReferenceRadius, 0.0755, RelTol=1e-14);
+            testCase.verifyEqual(strDimorphos.dEllipsoidAxes, [0.0895, 0.0845, 0.0575], RelTol=1e-14);
         end
 
         function testPlanetaryMoonSpecsUseDe440Constants(testCase)

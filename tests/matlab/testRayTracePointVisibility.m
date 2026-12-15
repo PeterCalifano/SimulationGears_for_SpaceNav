@@ -15,15 +15,24 @@ charPrevDir = pwd;
 cd(charThisScriptPath);
 testCase.addTeardown(@cd, charPrevDir);
 
-%%% Itokawa models
-charShapeModelPath = fullfile(getenv('HOME'), "devDir", "rendering-sw", ...
-                            "data", "asteroids", "Itokawa", "Itokawa_Hayabusa_50k_poly.obj");
+%%% Itokawa model: the registered 64q DSK (49152 plates) under the asset root
+objBundle = ResolveTargetAssetBundle("Itokawa", ...
+    charShapeAssetId="hayabusa_itokawa_64q_dsk", ...
+    bRequireFiles=false);
+charShapeModelPath = char(objBundle.charShapePath);
 
 testCase.assumeTrue(isfile(charShapeModelPath), ...
-    "Shape model file is missing, skipping ray trace visibility tests.");
+    "Itokawa 64q DSK is not under the asset root, skipping ray trace visibility tests.");
 
 %%% Load shape model and target emulator
-objShapeModel = CShapeModel("file_obj", charShapeModelPath, "km", "m", true);
+try
+    objShapeModel = CShapeModel("cspice", charShapeModelPath, "km", "m", true);
+catch objError
+    testCase.assumeFalse(strcmp(objError.identifier, "CShapeModel:CSPICEUnavailable"), ...
+        objError.message);
+    rethrow(objError);
+end
+testCase.addTeardown(@() cspice_unload(charShapeModelPath));
 
 ui32MaxNumPoints = 10000;
 objTargetEmulator = CTargetEmulator(objShapeModel, ui32MaxNumPoints);
