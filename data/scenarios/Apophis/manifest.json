@@ -218,6 +218,21 @@
       "input_units": "km",
       "body_fixed_frame": "APOPHIS_FIXED",
       "load_materials": false
+    },
+    {
+      "asset_id": "apophis_boulders_v1_centered_obj",
+      "asset_type": "shape",
+      "local_path": "assets/bodies/apophis/shape/apophis_boulders_v1_centered_km.obj",
+      "source_url": "apophis_boldered_v01 apophis_generated_v1.obj",
+      "download_url": "",
+      "sha256": "fc54fcee7fad08c55914746e413e6ab7edf283dda0eeaf0935dcb13d32a31187",
+      "size_gb": 0.903881736,
+      "fidelity": "procedurally_generated_boulder_model",
+      "required_for_shape_runnable": false,
+      "content_format": "obj",
+      "input_units": "km",
+      "body_fixed_frame": "APOPHIS_FIXED",
+      "load_materials": false
     }
   ],
   "default_appearance_profile_id": "uniform",
