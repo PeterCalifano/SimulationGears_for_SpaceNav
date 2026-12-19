@@ -35,7 +35,16 @@ switch upper(charTargetTimeRef)
 
     case 'TYVAK_GPS'
         % Convert ET -> GPS, then subtract fixed TYVAK reference (in GPS seconds)
-        dTimegridOut  = dTimegridIn - dTyvakReference_GPS;
+        if bIsAvailableSPICE
+            % cspice_unitim takes a row vector: convert a row, then restore the input shape
+            dTimegridGPS = cspice_unitim(reshape(dTimegridIn, 1, []), 'ET', 'GPS');
+            dTimegridOut = reshape(dTimegridGPS, size(dTimegridIn)) - dTyvakReference_GPS;
+        else
+            % Without SPICE: GPS - TT is constant, so ET minus the reference epoch in ET gives GPS seconds
+            % up to the change of the TDB - TT periodic term between the reference epoch and the input
+            % (below 1.8 ms)
+            dTimegridOut = dTimegridIn - dTyvakReference_ET;
+        end
 
     otherwise
         % Should never happen because of mustBeMember, but kept for robustness
