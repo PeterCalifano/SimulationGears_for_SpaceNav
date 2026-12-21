@@ -14,6 +14,7 @@ classdef SImageRequest
     % Retain supplied DCMs and check rotation residuals with single-precision epsilon in double arithmetic.
     % -------------------------------------------------------------------------------------------------------------
     %% INPUT
+    % dExposure_s is the commanded exposure in seconds. Zero selects the preview image, which has no exposure.
     % Timestamp/frame IDs identify acquisition; dTimestamp is finite seconds.
     % Positions are finite 3-vectors; DCMs satisfy proper-rotation checks within single-precision epsilon.
     % -------------------------------------------------------------------------------------------------------------
@@ -25,10 +26,17 @@ classdef SImageRequest
     % 18-10-2026  Pietro Califano, Codex GPT-6  Declare acquisition position units for surface queries.
     % 30-10-2026  Pietro Califano, Codex (GPT-6.1)  Use single-precision epsilon for rotation checks.
     % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
+    % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Carry the camera command with the pose.
+    % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Share the continuous command limits in seconds.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % MATLAB only. See RunCameraFrameExample for representative use/output.
     % -------------------------------------------------------------------------------------------------------------
+
+    properties (Constant)
+        % Exposure interval of the onboard auto-exposure, in seconds.
+        dExposureLimits_s = [1e-6, 0.020]
+    end
 
     properties (SetAccess = immutable)
         ui32TimestampID (1,1) uint32
@@ -40,6 +48,7 @@ classdef SImageRequest
         dTargetPosition_W (3,1) double
         dDCM_WfromTB (3,3) double
         objImageErrorSettings (1,1) SImageErrorsPipelineSettings
+        dExposure_s (1,1) double
         dLengthUnit_m (1,1) double
     end
 
@@ -59,6 +68,7 @@ classdef SImageRequest
                 dTargetPosition_W (3,1) double {mustBeFinite, mustBeReal}
                 dDCM_WfromTB (3,3) double {mustBeFinite, mustBeReal}
                 options.objImageErrorSettings (1,1) SImageErrorsPipelineSettings = SImageErrorsPipelineSettings()
+                options.dExposure_s (1,1) double {mustBeReal, mustBeFinite, mustBeNonnegative} = 0
                 options.dLengthUnit_m (1,1) double {mustBeReal, mustBeFinite, mustBePositive} = 1
             end
 
@@ -91,6 +101,7 @@ classdef SImageRequest
             self.dTargetPosition_W = dTargetPosition_W;
             self.dDCM_WfromTB = dDCM_WfromTB;
             self.objImageErrorSettings = options.objImageErrorSettings;
+            self.dExposure_s = options.dExposure_s;
             self.dLengthUnit_m = options.dLengthUnit_m;
         end
     end

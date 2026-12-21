@@ -39,6 +39,7 @@ function [varImage, strDiagnostics, varRawImage, strSurfaceLabels, fLinearDetect
 % 19-10-2026  Pietro Califano, Codex GPT-6  Expose signed detector readout from one acquisition.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass; image prefixes match the varying class.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Decode packed RGBA locally; name the Blender frame as text.
+% 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Share pose submission with physical acquisition.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % Image Processing Toolbox; a Spectra or Blender renderer object supplied by the caller.
@@ -78,37 +79,8 @@ AssertHostedCameraNoiseCompatible(objRequest.objImageErrorSettings, objRenderer)
 if ismethod(objRenderer, 'setLightPosition') && ismethod(objRenderer, 'setCameraPose') && ...
         ismethod(objRenderer, 'renderFrame') && ismethod(objRenderer, 'getImageRGBA')
 
-    % Express the Sun and camera in the target-body frame
-    dDCM_TBfromW = objRequest.dDCM_WfromTB';
-    dCameraPosition_TB = dDCM_TBfromW * ...
-        (objRequest.dCameraPosition_W - objRequest.dTargetPosition_W);
-    dSunPosition_TB = dDCM_TBfromW * ...
-        (objRequest.dSunPosition_W - objRequest.dTargetPosition_W);
-
-    objRenderer.setLightPosition(dSunPosition_TB);
-    objRenderer.setCameraPose(dCameraPosition_TB, dDCM_TBfromW * objRequest.dDCM_WfromCAM);
-
-    % Existing renderer filenames use timestamp IDs, not the tracker's frame IDs.
-    if options.bCaptureSurfaceLabels
-        if objRequest.i32FrameID < 0
-            error('RenderCameraFrame:InvalidLabelFrame', ...
-                'Dense labels require a nonnegative acquisition frame ID.');
-        end
-
-        strCaptureInfo = struct('scene_revision', uint64(0), ...
-            'camera_revision', uint64(objRequest.ui32TimestampID), ...
-            'acquisition_id', sprintf('%u', objRequest.ui32TimestampID), ...
-            'frame_id', sprintf('%d', objRequest.i32FrameID), ...
-            'epoch_s', objRequest.dTimestamp, ...
-            'epoch_reference', 'simulation time', ...
-            'world_frame', 'TARGET_BODY', ...
-            'camera_frame', 'CAMERA', ...
-            'world_unit_m', objRequest.dLengthUnit_m);
-
-        strSurfaceLabels = objRenderer.renderFrameWithLabels(strCaptureInfo, objRequest.ui32TimestampID);
-    else
-        objRenderer.renderFrame(false, objRequest.ui32TimestampID);
-    end
+    % Set the point light and the camera pose, then render the preview frame
+    strSurfaceLabels = SubmitSpectraFrame(objRequest, objRenderer, options.bCaptureSurfaceLabels, 0);
 
     % Read the packed RGBA words and check their transport class and shape
     varPackedImage = objRenderer.getImageRGBA();

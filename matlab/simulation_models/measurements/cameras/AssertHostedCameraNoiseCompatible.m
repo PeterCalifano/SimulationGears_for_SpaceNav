@@ -3,12 +3,10 @@ function AssertHostedCameraNoiseCompatible(objSettings, objRenderer)
 % AssertHostedCameraNoiseCompatible(objSettings, objRenderer)
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
-% Require a preview renderer for hosted stochastic image errors. The selected
-% Spectra preview wrapper has no native detector-noise interface. A physical
-% detector provider exposing setDetectorNoise or captureSensorFrame cannot
-% establish its noise state through this preview protocol, so reject combining
-% it with hosted noise. Do not capture frames, mutate detector settings or draw
-% randomness to probe that state. Physical-detector integration is separate.
+% Prevent double noise. Throw when the MATLAB image pipeline adds random noise
+% and the renderer already models the detector. A Spectra-RT wrapper reports
+% this with hasSensorConfiguration. Any other renderer that has a detector
+% interface is rejected, because its state cannot be read.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
 % objSettings  Hosted image-error settings; deterministic effects remain valid.
@@ -16,10 +14,12 @@ function AssertHostedCameraNoiseCompatible(objSettings, objRenderer)
 % -------------------------------------------------------------------------------------------------------------
 %% OUTPUT
 % None. Throw AssertHostedCameraNoiseCompatible:NativeDetectorProvider when
-% hosted stochastic effects and a native detector interface are both present.
+% the renderer models the detector or cannot report that it does not.
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 18-10-2026  Pietro Califano, Codex gpt-6.1  Guard preview noise ownership.
+% 15-12-2026  Pietro Califano, Codex (GPT-6)  Recognize an explicit native mode query.
+% 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Query the configured measurement mode on the renderer.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % SImageErrorsPipelineSettings
@@ -37,7 +37,16 @@ bHostedStochasticNoise = objSettings.bAddShotNoise || ...
     (objSettings.dBloomingProbability > 0 && objSettings.dBloomPoissonMean > 0) || ...
     (objSettings.dBrightSpotsProbability > 0 && objSettings.dBrightSpotsPoissonRate > 0);
 
-% These physical-detector APIs do not expose a read-only noise-status query.
+% Ask the Spectra-RT wrapper whether a physical sensor is configured.
+if bHostedStochasticNoise && isa(objRenderer, 'spectra_rt.CSpectralRayTracerWrapper') && ...
+        ismethod(objRenderer, 'hasSensorConfiguration')
+    % gtwrap returns native boolean scalars as numeric values in MATLAB.
+    assert(isequal(objRenderer.hasSensorConfiguration(), false), ...
+        'AssertHostedCameraNoiseCompatible:NativeDetectorProvider', 'Expected a confirmed preview.');
+    return
+end
+
+% Reject any other renderer that has a detector interface.
 if bHostedStochasticNoise && (ismethod(objRenderer, 'setDetectorNoise') || ...
         ismethod(objRenderer, 'captureSensorFrame'))
     error('AssertHostedCameraNoiseCompatible:NativeDetectorProvider', ...

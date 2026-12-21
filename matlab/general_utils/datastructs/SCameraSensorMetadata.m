@@ -18,8 +18,8 @@ classdef SCameraSensorMetadata
     % and physical-band columns; names, when supplied, match those columns.
     % Scalar QE is constant over the renderer wavelength domain; sampled
     % responses interpolate linearly and vanish outside their support. QE
-    % includes fill factor but excludes optics. Sampled transmission replaces
-    % scalar transmission, which must be empty or neutral (one) in that case.
+    % includes fill factor but excludes optics, unless bResponseIncludesOptics is true.
+    % Sampled transmission replaces scalar transmission, which must be empty or neutral (one) in that case.
     % Preserve native DN units; do not transfer gain to tone-mapped previews.
     % -------------------------------------------------------------------------------------------------------------
     %% OUTPUT
@@ -29,9 +29,11 @@ classdef SCameraSensorMetadata
     % 16-10-2026  Pietro Califano, Codex gpt-6.1  Add optional detector metadata.
     % 16-10-2026  Pietro Califano, Codex gpt-6.1  Retain optional native radiometric inputs.
     % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
+    % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Describe Bayer layout and integrated optics.
+    % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Use enums for the Bayer tile and the light-collection model.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
-    % None.
+    % EnumBayerPattern, EnumLightCollectionModel.
     % -------------------------------------------------------------------------------------------------------------
     properties (SetAccess = immutable)
         % Detector values are independent: unknown is distinct from explicit zero.
@@ -65,6 +67,9 @@ classdef SCameraSensorMetadata
         charWavebandNames (1,:) string = strings(1, 0)
         dWavebandQuantumEfficiency (:,:) double ...
             {mustBeReal, mustBeFinite, mustBeInRange(dWavebandQuantumEfficiency, 0, 1)} = []
+        enumBayerPattern (1,1) EnumBayerPattern = EnumBayerPattern.NONE
+        bResponseIncludesOptics (1,1) logical = false
+        enumLightCollectionModel (1,1) EnumLightCollectionModel = EnumLightCollectionModel.NONE
         charSourceReference (1,1) string = ""
     end
 
@@ -127,6 +132,9 @@ classdef SCameraSensorMetadata
                 options.dWavebandQuantumEfficiency (:,:) double ...
                     {mustBeReal, mustBeFinite, ...
                     mustBeInRange(options.dWavebandQuantumEfficiency, 0, 1)} = []
+                options.enumBayerPattern (1,1) EnumBayerPattern = EnumBayerPattern.NONE
+                options.bResponseIncludesOptics (1,1) logical = false
+                options.enumLightCollectionModel (1,1) EnumLightCollectionModel = EnumLightCollectionModel.NONE
                 options.charSourceReference (1,1) string = ""
             end
             arguments (Output)
@@ -174,6 +182,21 @@ classdef SCameraSensorMetadata
                 error('SCameraSensorMetadata:InvalidWavebandNames', ...
                     'Optional waveband names must be nonempty, unique and match QE columns.');
             end
+
+            % A Bayer readout needs the response columns in red, green, blue order.
+            if options.enumBayerPattern ~= EnumBayerPattern.NONE
+                assert(isequal(options.charWavebandNames, ["red","green","blue"]), ...
+                    'SCameraSensorMetadata:InvalidBayer', 'Supply the response columns in red, green, blue order.');
+            end
+
+            % A response measured through the lens must not be multiplied by the optics again.
+            if options.bResponseIncludesOptics
+                assert(isempty(options.dOpticsTransmittanceSamples) && isempty(options.dOpticsTransmittance), ...
+                    'SCameraSensorMetadata:DuplicateOpticalResponse', 'Measured response includes optics.');
+            end
+            self.enumBayerPattern = options.enumBayerPattern;
+            self.bResponseIncludesOptics = options.bResponseIncludesOptics;
+            self.enumLightCollectionModel = options.enumLightCollectionModel;
 
             % Retain independently known scalars; no gain/full-well/offset inference.
             self.dGainElectronsPerDN = options.dGainElectronsPerDN;
