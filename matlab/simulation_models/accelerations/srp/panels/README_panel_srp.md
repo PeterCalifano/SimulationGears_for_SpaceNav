@@ -53,14 +53,14 @@ per-query relative RMS/P99 are 0.576%/2.20%; 256-sample values are 0.233%/0.941%
 These sampled comparisons do not establish a continuous-sphere bound or calibrated
 physical optics. Preserve reference quadrature and identities with results.
 
-## RCS-1 comparison
+## Comparison with an earlier implementation
 
-The 8 October comparison uses RCS-1 commit
-`9b6a2d47c572396982b5fa3249972c34040ea852`, with self-shadowing explicitly enabled.
+The 8 October comparison uses the panel model of an earlier simulator, with
+self-shadowing explicitly enabled.
 For the same 68-face spacecraft, 64 samples per face and 64 Sun directions,
 visibility and force match exactly. Median complete MATLAB evaluation is
-103.322 ms in RCS-1 and 53.852 ms here, a 47.88% reduction over three warm repeats.
-RCS-1 rebuilds its Sun-plane tree within a direction evaluation. This implementation
+103.322 ms in the earlier model and 53.852 ms here, a 47.88% reduction over three warm repeats.
+The earlier model rebuilds its Sun-plane tree within a direction evaluation. This implementation
 reuses prepared triangle edges and rejects whole emitter bundles before tracing.
 It also provides batched force, frozen-visibility Jacobians and optional torque
 without storing every face response. These timings compare MATLAB evaluation;

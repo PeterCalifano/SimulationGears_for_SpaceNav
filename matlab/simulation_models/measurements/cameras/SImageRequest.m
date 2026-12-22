@@ -19,7 +19,7 @@ classdef SImageRequest
     % Positions are finite 3-vectors; DCMs satisfy proper-rotation checks within single-precision epsilon.
     % -------------------------------------------------------------------------------------------------------------
     %% OUTPUT
-    % self  Validated request, independent of Nav-Frontend image observations.
+    % self  Validated request, independent of image observations of the navigation.
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 12-10-2026  Pietro Califano, Codex gpt-6.1  Define the owned image boundary.

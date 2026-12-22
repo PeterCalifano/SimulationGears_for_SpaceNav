@@ -5,9 +5,8 @@ function strExamples = StarTrackerCurveExamples()
 %% DESCRIPTION
 % Return labelled example calibration data from star trackers other than HYDRA. HYDRA settings
 % do not use these curves. Keep the aggregate rate example and the count sensitivity separate.
-% The rate table gives a total error that may already include count effects (gtsam-space-nav
-% doc/developments/star_tracker_error_model_proposal.md, Sec. 2, "Rate, star count and
-% quality"). Each record carries its source and a URL to the cited page.
+% The rate table gives a total error that may already include count effects. Each record carries
+% its source and a URL to the cited page.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
 % None.

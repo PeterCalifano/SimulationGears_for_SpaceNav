@@ -4,7 +4,7 @@ function strRayData = BuildTriangleRayData(dFaceVertices, bUseBvh)
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
 % Prepare static triangle edges and an optional balanced binary BVH.
-% Adapt the median-partition builder from RCS-1 BuildLidarBvh (9b6a2d47).
+% The median partition is adapted from an earlier LiDAR simulator.
 % Keep original one-based triangle identities. Store a flat numeric payload in
 % one geometry length unit; freeze array capacities when deriving codegen types.
 % Rebuild after changing vertices, topology or units. Rigid frame motion needs
@@ -21,7 +21,7 @@ function strRayData = BuildTriangleRayData(dFaceVertices, bUseBvh)
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 05-10-2026  Pietro Califano, Codex (GPT-6)  Add reusable prepared triangle tracing.
-% 07-10-2026  Pietro Califano, Codex (GPT-6)  Generalize the RCS-1 builder with compact numeric storage.
+% 07-10-2026  Pietro Califano, Codex (GPT-6)  Generalize the earlier builder with compact numeric storage.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % None; host-side geometry preparation.

@@ -6,12 +6,9 @@ nearest-hit queries. Both traversal modes use one Moller–Trumbore kernel.
 Preserve original triangle IDs; nearest ties select the lowest source ID.
 A miss returns `false`, range `-1`, a zero point and ID zero.
 
-The BVH builder and nearest-hit traversal adapt RCS-1 commit
-`9b6a2d47c572396982b5fa3249972c34040ea852`, specifically
-`functions/LidarRangefinder/BuildLidarBvh.m` and `RayTraceTriangMesh.m`.
-SimulationGears owns the generic implementation: geometry and query values remain
-runtime data, the traversal stack scales with tree depth, and sensor policy stays
-in the LiDAR model. The donor checkout is unchanged.
+The BVH builder and nearest-hit traversal are adapted from an earlier LiDAR
+simulator. Geometry and query values remain runtime data, the traversal stack
+scales with tree depth, and sensor policy stays in the LiDAR model.
 
 ```matlab
 dTriangle = [0,1,0; 0,0,1; 0,0,0];
@@ -62,7 +59,7 @@ Both builds disable numeric heap allocation and variable sizing. Load MathCore's
 `ComputeFileSha256` provider, then select an empty output directory. Sensor
 builds save a source/capacity manifest next to `LaserRangefinderPrepared_MEX`.
 Consumers must check that manifest before selecting a generated binary.
-Nav-Backend's adapter checks the source hashes, fixed capacities and compiled
+Such a check covers the source hashes, the fixed capacities and the compiled
 kernel selected by the facade. Source evaluation remains usable when no prepared
 MEX is selected. The measured speed improvement uses the compiled sensor.
 
@@ -99,17 +96,15 @@ This changes neither quadrature nor ray intersection semantics.
 
 Qualify each asset using the same triangles and rays for flat and BVH traversal.
 Compare complete LiDAR calls, including MEX argument marshalling. Require matching
-hit flags, ranges and points, then select the faster mode. The user accepted
-the measured approximately 9% complete-call improvement for the campaign's
-17,866,836-face Bennu mesh. Report preparation cost and peak memory separately.
+hit flags, ranges and points, then select the faster mode. For the 17,866,836-face
+Bennu mesh the BVH reduces the time of a complete call by about 9%. Report preparation cost and peak memory separately.
 The final comparison used 16 rays from 1 to 35 km and five warm timing repeats:
 flat median 0.603631 s/call, BVH median 0.547505 s/call, a 9.298% reduction.
 Preparation took 141.709 s for 6,373,543 nodes. The complete qualification process
 peaked at 24.21 GiB resident memory, including loaded geometry, both traversal
 payloads and code generation. Synthetic checks covered 3,072 flat/BVH mode/unit
-cases, 512 RCS-1 source comparisons and 2,048 mutable generic MEX queries.
-All compared hit flags, ranges and points matched. The original process exited
-at the earlier 10% assertion; the user accepted this measured improvement.
+cases, 512 comparisons with the earlier simulator and 2,048 mutable generic MEX
+queries. All compared hit flags, ranges and points matched.
 Earlier measurements belong to the preceding implementation; remeasure after
 changes to preparation, traversal or code generation. LiDAR results do not qualify
 spacecraft shadowing or a flight processor.

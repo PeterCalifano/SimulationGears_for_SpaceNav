@@ -11,7 +11,7 @@ function [varImage, strDiagnostics, varRawImage, strSurfaceLabels, fLinearDetect
 % Retain the legacy one-DN floor and normalized Blender intensity conversion.
 % Spectra's Eigen/gtwrap getter transports packed uint32 pixel words as doubles;
 % validate their integer range before conversion, without changing channel order.
-% This host adapter has no Nav-Frontend, backend, or simulation-state dependency.
+% This host adapter does not depend on a navigation frontend, a backend or a simulation state.
 % Reject native detector providers before applying hosted stochastic image errors.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT

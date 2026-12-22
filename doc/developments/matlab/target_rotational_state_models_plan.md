@@ -1,27 +1,11 @@
 # Target Rotational-State Models
 
-## Release coordination: 5 October 2026
-
-The MATLAB release refurbishment plan of the COSMICA repository
-(`doc/developments/matlab_major_release_refurbishment_plan.md`)
-coordinates current model-consolidation fixes with this destination's rotational
-history and perturbation implementation. Preserve the approved physical chart
-and boundary conventions below. Stages 0/1 are authorized now; fresh numerical,
-consumer, and simulation acceptance remain separate gates, not historical passes.
-
-Fresh Stage 0/1 baseline is qualified: 37 focused MATLAB rotational, covariance,
-factory/interpolation and environment tests passed, clean exit 0. Latest maintained
-model-consolidation input is `459b8cc5`; physical positive rate is reconciled with
-direct MATLAB consumers. HEAD/index/gitlinks are unchanged. Live SPICE/deployed
-MEX and full-core acceptance remain later gates. Pause for review/consolidation.
-
-This plan closes the generic target rotational-state capability in SimulationGears. COSMICA owns scenario
+This plan closes the generic target rotational-state capability in SimulationGears. The calling simulator owns scenario
 orchestration, seed derivation and stream ordering, run configuration, concrete condition materialization, and
 campaign provenance. Subject to explicit approval of the exact final split, SimulationGears also owns reusable
 covariance sampling and its generic distribution enum. MathCore owns reusable quaternion, Lie-group, and SPD numerical
 primitives. SimulationGears owns the physical rigid-body model, deterministic perturbation map, history integration,
-runtime payload, and any MATLAB/C++ bridge. Nav-Frontend is out of scope; any cleanup in Nav-Backend is a separate
-repository-owned change.
+runtime payload, and any MATLAB/C++ bridge. Changes in the navigation code are out of scope.
 
 ## Approved Design Direction
 
@@ -93,7 +77,7 @@ repository-owned change.
   so defer a second native implementation unless an end-to-end performance target remains unmet.
 - [x] Add one thin MATLAB wrapper call for an entire requested history, with validated typed inputs and preallocated
   attitude/body-rate outputs. Do not cross the language boundary once per integration step and do not involve GTSAM,
-  ROS 2, COSMICA, or navigation repositories.
+  ROS 2, or other repositories.
 - [x] Establish MATLAB-reference and generated-MEX parity over spherical, asymmetric torque-free, nonuniform-grid,
   two-output-epoch, and invalid-input fixtures. Native-C++ parity remains conditional on a future C++ implementation.
 - [x] Benchmark representative approach durations and sample cadences, recording absolute runtime, speedup, compiler,
@@ -145,7 +129,7 @@ repository-owned change.
   complete, type-valid axis/provenance pair supplied by the source or generated constant-rate model.
 - [x] Omit spin-axis metadata for zero-rate histories unless a source explicitly defines and validates it; zero angular
   velocity alone does not determine an axis.
-- [x] Emit one canonical Chebyshev-compatible attitude payload for COSMICA without duplicating truth state in an
+- [x] Emit one canonical Chebyshev-compatible attitude payload for the simulator without duplicating truth state in an
   algorithm-config or navigation-owned structure.
 - [x] Keep propagated target-attitude covariance available only for `CONSTANT_INERTIAL`; torque-free or source
   histories classified otherwise require `CONSTANT_INITIAL` until a history-driven variational covariance model is
@@ -153,15 +137,15 @@ repository-owned change.
 
 ## Stage 5A: Generic Sampling Boundary
 
-- [x] Obtain explicit approval for the exact ownership split before changing the current COSMICA sampling interface.
+- [x] Obtain explicit approval for the exact ownership split before changing the current sampling interface of the simulator.
 - [x] Add one stateless SimulationGears covariance sampler accepting a caller-owned `RandStream`, a finite symmetric
   positive-semidefinite covariance, sample count, and typed `GAUSSIAN | UNIFORM_SOLID_ELLIPSOID` distribution.
 - [x] Keep covariance validation/factorization and covariance-matched draws in SimulationGears, with no seed
   derivation, global RNG mutation, campaign ordering, retries, YAML, materialization, or provenance.
-- [x] Replace the COSMICA-local distribution enum with the SimulationGears enum and reduce
+- [x] Replace the distribution enum of the simulator with the SimulationGears enum and reduce
   `SampleTargetRotationalStateConfig` to campaign stream orchestration plus calls to deterministic perturbation
   application. Do not introduce a nested one-consumer configuration class.
-- [x] Move generic distribution/covariance tests to SimulationGears; retain COSMICA tests for stable child seeds,
+- [x] Move generic distribution/covariance tests to SimulationGears; keep the simulator tests for stable child seeds,
   stream independence, configuration wiring, truth materialization, and provenance.
 
 ## Stage 6: Validation, Simplification, And Pause Gates
@@ -170,14 +154,13 @@ repository-owned change.
   builder, and ephemerides-factory tests.
 - [x] Run the relevant broader SimulationGears suites through the integrated dependency revision without touching the
   active campaign checkout or advancing a gitlink during this worktree phase.
-- [x] Run the COSMICA config/MC contracts and frontend-off approach smoke only through the real sibling path setup; do
-  not edit Nav-Frontend or Nav-Backend to make these gates pass.
+- [x] Run the configuration and Monte Carlo tests of the simulator and a short approach run without the frontend.
 - [x] Review complete repository diffs for scope, public documentation, duplicated policy, unnecessary classes/helpers,
   and behavior-preserving simplification before staging or handoff.
 - [ ] Pause for user direction after repeated unrelated failures, a newly discovered production dependency on the old
   convention, an ownership conflict, or a change that materially alters the approved chart, wrapper, or payload
   interfaces.
-- [ ] Pause at the external Nav-Frontend prerequisite. Event rendering/observation integration remains deferred, while
+- [ ] Event rendering/observation integration remains deferred, while
   the generic history and observation boundaries must not preclude a future timestamped event model.
 
 ## Research Basis
@@ -208,11 +191,11 @@ A separate MathCore worktree corrects the right-trivialized RKMK4 differential s
 below the former exponential-map cutoff. Its rigid-body and quaternion suites pass 16/16 and 17/17. With that exact
 MathCore worktree first on the MATLAB path, SimulationGears passes rotational history 14/14, generated-MEX parity 1/1,
 physical inertia 4/4, target-attitude covariance 8/8, environment construction 6/6, and ephemerides factory 6/6.
-COSMICA's approach rotational-state seam and MC generation contracts also pass with this isolated dependency. The
+The approach and Monte Carlo generation tests of the simulator also pass with this isolated dependency. The
 dependency gitlink remains unchanged.
 
 The broader SimulationGears regression pass additionally covers target-attitude covariance 8/8, environment
-construction 6/6, and ephemerides factory 6/6. COSMICA run-config 14/14, Monte Carlo set configuration 5/5, approach
+construction 6/6, and ephemerides factory 6/6. In the simulator, run-config 14/14, Monte Carlo set configuration 5/5, approach
 trajectory Tests 0-16, full-core and approach-only bounded smokes, and the opt-in frontend-disabled propagated
 photometry smoke pass with the isolated worktrees selected explicitly. Sparse-worktree shape data is supplied through
 the supported `SIMGEARS_DATA_ROOT` override; no campaign checkout or generated artifact is modified.
@@ -224,7 +207,7 @@ without a second handwritten C++ implementation. The generic sampler now vectori
 uniform-solid-ellipsoid draws from a caller-owned `RandStream`; zero samples validate without advancing the stream.
 Its five focused tests cover deterministic Gaussian parity, global-RNG isolation, empirical uniform covariance/radius,
 singular PSD validation, enum configuration compatibility, and malformed covariance rejection. A separate isolated
-Nav-Backend worktree now consumes the typed complete history without `dNominalAngVel_IN`, rejects unsupported rate
+worktree of the navigation backend now consumes the typed complete history without `dNominalAngVel_IN`, rejects unsupported rate
 regimes for the analytic covariance model, and rebuilds navigation-only active attitude with the positive sign while
 keeping optional body-rate/spin-axis context coherent. Focused prior 9/9, perturbation 7/7, and initialization 18/18
 tests pass; this SimulationGears worktree does not absorb that repository-owned code. Further MATLAB gates may run

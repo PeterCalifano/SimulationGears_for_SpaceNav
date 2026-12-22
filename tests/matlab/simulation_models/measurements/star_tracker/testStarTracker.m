@@ -499,8 +499,8 @@ classdef testStarTracker < matlab.unittest.TestCase
         end
 
         function legacyWhiteSchedule(self)
-            % Recorded from nav-frontend SimulateStarSensorMeas with the COSMICA sigma
-            % and the 0/1/11 s white-control schedule. Preserve the global stream afterwards.
+            % Recorded from an earlier isotropic white-noise simulator with the same sigma and the
+            % 0/1/11 s white-control schedule. Preserve the global stream afterwards.
             strRestore = rng();
             objRestore = onCleanup(@() rng(strRestore));
             dInputs = [-0.08734269466416575, -0.31546390499452687, 1.4874988806693008; ...

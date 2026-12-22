@@ -142,7 +142,7 @@
       "size_gb": 0.951173593,
       "fidelity": "spc_per_facet_relative_albedo_coregistered_with_shape",
       "required_for_shape_runnable": false,
-      "storage_note": "source cache on /media/peterc/SCRATCH/simulation_rendering_sources; symlinked here",
+      "storage_note": "may be a link to a source cache outside the asset root",
       "content_note": "per-facet SPC Albedo column, lon 0-360 E; about 36 % of facets NaN (not imaged)"
     },
     {

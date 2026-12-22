@@ -13,7 +13,9 @@ function [strPacket, strNext, strTruth] = StarTrackerStep(strModel, strState, st
 %   z_k = rho*z_(k-1) + sqrt(1 - rho^2)*xi_k,   rho = exp(-q),
 % where q is the integrated decay of the selected correlation law (ComputeIntegratedDecay_).
 % WHITE control mode returns M = T * Exp(w), the legacy isotropic white model.
-% Design: gtsam-space-nav doc/developments/star_tracker_error_model_proposal.md, Sec. 2.
+% The Gauss-Markov term plus white noise follows the hybrid model of Miller et al., ESA GNC 2023,
+% Eq. (15), https://www.esa-gnc.eu/papers-open/sopot2023/5.pdf, which uses it for the HFSE only.
+% The same form for the LFSE and the decay with motion are assumptions of this model.
 % Time-tag perturbation, delivery latency and loss of lock are future host extensions.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT

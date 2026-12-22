@@ -5,9 +5,7 @@ function strScenario = BuildSphereApproachScenario(dTime_s, dInitialPosition_IN,
 %% DESCRIPTION
 % Build the deterministic truth of a camera-carrying spacecraft approaching a spherical target, on any time grid
 % that starts at the scenario epoch. The function holds no random draw: the caller passes the (possibly
-% dispersed) initial state, so every random stream stays with the caller. The scene is the one of the
-% image-motion synthetic recordings (nav-backend GenerateImageMotionRecordingSet, sets r107 and later) and of
-% the nav-frontend emulator evaluation (EvaluateFrontEndEmulator); both call this function.
+% dispersed) initial state, so every random stream stays with the caller.
 %
 % Target   sphere of radius dTargetRadius_m centred at the inertial origin, represented by the convex hull of
 %          ui32NumMeshPoints Fibonacci-lattice points. Vertices are the landmarks, vertex normals are radial.
@@ -32,8 +30,8 @@ function strScenario = BuildSphereApproachScenario(dTime_s, dInitialPosition_IN,
 %          profile s(tau) = 0 for tau <= tau_start, (1 - cos(pi w)) / 2 with w = (tau - tau_start) /
 %          (tau_end - tau_start) inside the interval, and 1 for tau >= tau_end. This is the STEP profile of the
 %          Python synthetic generator (synthetic_sphere_descent.PointingSlew). At s = 1 the factor is
-%          RotationVectorToDCM(phi_C) itself, so a grid that skips the slew interval sees the instantaneous step
-%          of the r107 recordings bit for bit. Attitude control is ideal: the commanded attitude is the true one.
+%          RotationVectorToDCM(phi_C) itself, so a grid that skips the slew interval sees an instantaneous
+%          step. Attitude control is ideal: the commanded attitude is the true one.
 %
 % Design notes. The scenario is analytic and has no asset files, so it is not registered in CScenarioRegistry.
 % CAttitudePointingGenerator ("auxiliaryAxis") builds the in-plane camera axes from the auxiliary direction with
@@ -67,11 +65,10 @@ function strScenario = BuildSphereApproachScenario(dTime_s, dInitialPosition_IN,
 %   .strDefinition         (1,1) struct echo of the scene parameters and rule descriptions (for manifests)
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
-% 29-10-2026  Pietro Califano, Claude Opus 5.5  First implementation, moved from the local functions of
-%                                               nav-backend GenerateImageMotionRecordingSet (image-motion task
-%                                               #47); cosine pointing slew added for dense grids.
+% 29-10-2026  Pietro Califano, Claude Opus 5.5  First implementation, with a cosine pointing slew for dense
+%                                               grids.
 % 29-10-2026  Pietro Califano, Claude Opus 5.5  Each grid time propagated from the epoch (grid-independent
-%                                               state, task #47 dense gyro grid).
+%                                               state).
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass; loop counters typed uint32.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES

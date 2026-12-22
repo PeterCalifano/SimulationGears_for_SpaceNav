@@ -2,7 +2,6 @@
   "generator": "GenerateNativeSrpFixtures.m",
   "matlab": "R2024b",
   "reference": {
-    "root": "/home/peterc/devDir/SimulationGears_for_SpaceNav",
     "head": "595774b23ee41177b8306483e2f6337bc3a25cd0",
     "files": {
       "matlab/simulation_models/accelerations/ComputePanelSrpResponse.m": "06d24a82e9feaf4cc0950df4d8001758d885f846caacf894c6fd8009f91cdc05",

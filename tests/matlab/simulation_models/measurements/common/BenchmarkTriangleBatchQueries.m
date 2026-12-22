@@ -3,7 +3,7 @@ function strResults = BenchmarkTriangleBatchQueries(charMeshFile, charCacheFile,
 % strResults = BenchmarkTriangleBatchQueries(charMeshFile,charCacheFile,charResultsFile,Name=Value)
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
-% Measure complete public batch calls on exact truth geometry from a COSMICA output pack. Load the sole
+% Measure complete public batch calls on exact truth geometry from a simulation output pack. Load the sole
 % variable's objDataGuidance.strDataGuidance.target vertices (Nv,3) and faces (Nf,3), preserving km units and
 % source order. Cache only prepared numeric geometry, then reuse identical seeded workloads across processes.
 % Run every invocation under an external total-system RAM watchdog. Use matlab -batch, adding

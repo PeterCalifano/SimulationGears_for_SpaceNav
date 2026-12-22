@@ -29,16 +29,14 @@ on `feature/target-rotational-state-models`.
 - `testEphemeridesDataFactory` and `testDefineEnvironmentProperties` cover the
   regime checks, the optional spin-axis pair, the reuse of a dynamics structure
   and the `bLoadTargetRotationalState=false` path.
-- The consumers in Nav-System, nav-backend, cosmica and gui-system already treat
-  the spin-axis pair as optional and expect no `dNominalAngVel_IN` in their
-  uncommitted trees (checked 13 November 2026).
+- The navigation and simulation code that uses these structures treats the spin-axis
+  pair as optional and expects no `dNominalAngVel_IN` (checked 13 November 2026).
 
 ## Open gates
 
-1. Consumer contract checks in nav-backend and Nav-System
-   (`target-rotational-state-consumers` worktrees), including the move of the
-   propagated-prior consumers to the typed history.
+1. Checks in the navigation code that uses these structures, including the move of
+   the propagated-prior consumers to the typed history.
 2. Gravity, SRP, pointing and LiDAR regressions against the consolidated branch.
 3. Standalone dependency closure: the tests so far loaded MathCore and the
-   COSMICA ephemerides helpers from other checkouts.
+   ephemerides helpers from other checkouts.
 4. Bounded simulation acceptance.

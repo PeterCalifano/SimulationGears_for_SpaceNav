@@ -59,7 +59,7 @@ explicitly includes their owning repository.
 ### Primary commands
 
 - `run('matlab/SetupSimGears.m')` adds supported MATLAB sources to the path.
-- `matlab -batch "cd('/home/peterc/devDir/SimulationGears_for_SpaceNav'); run('matlab/SetupSimGears.m'); addpath(genpath('tests/matlab')); results = runtests('tests/matlab', 'IncludeSubfolders', true); assert(all([results.Passed]));"` runs the MATLAB suite.
+- `matlab -batch "run('matlab/SetupSimGears.m'); addpath(genpath('tests/matlab')); results = runtests('tests/matlab', 'IncludeSubfolders', true); assert(all([results.Passed]));"` runs the MATLAB suite.
 - `./build_lib.sh` configures, builds, and tests the C++-first library.
 - `./build_lib.sh -p -m` enables the configured Python and MATLAB wrappers.
 - Run focused subsystem tests before the broader suite and report MATLAB

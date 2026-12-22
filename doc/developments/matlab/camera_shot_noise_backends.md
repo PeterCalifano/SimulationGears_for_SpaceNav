@@ -5,8 +5,8 @@ Spectra-RT owns the standalone CUDA library and MATLAB adapter under
 `src/utils/image_noise`; neither is part of a renderer scene or provider.
 
 `SImageErrorsPipelineSettings.charShotNoiseBackend` selects `matlab`, `cpu_mex`
-or `cuda`. The portable default remains `matlab`. COSMICA profiles must name
-the backend explicitly. Select one backend before a trial and retain it in
+or `cuda`. The portable default remains `matlab`. Name the backend
+explicitly in a simulation profile. Select one backend before a trial and retain it in
 the saved configuration; do not silently change generators after a runtime fault.
 
 The camera still applies spatial blur, charge sampling, independent Gaussian

@@ -1,7 +1,7 @@
 classdef testRayTracePointVisibilityShadowRays < matlab.unittest.TestCase
 %% DESCRIPTION
 % Visibility rule of RayTracePointVisibility_ShadowRays with mesh vertices as points (two-sided camera test, the
-% setting of the nav-frontend emulators). A point in the field of view is visible when
+% setting of the feature tracking emulators). A point in the field of view is visible when
 %   1) the camera ray C -> P crosses no triangle in front of P (closer than P by more than eps('single')), and
 %   2) the illumination test is skipped, or the shadow ray P -> Sun crosses no triangle (beyond eps('single')).
 % Triangles that contain P are excluded from both tests. The cases:

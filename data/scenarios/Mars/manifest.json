@@ -100,7 +100,7 @@
       "fidelity": "max_public_controlled_global_colour",
       "required_for_shape_runnable": false,
       "published_md5": "e73a4f00ca31ff0fcbe0fc83db83af36",
-      "storage_note": "source cache on /media/peterc/SCRATCH/simulation_rendering_sources; symlinked here",
+      "storage_note": "may be a link to a source cache outside the asset root",
       "map_projection": "simple cylindrical, -180..180 E, planetocentric, 256 ppd, 8-bit RGB"
     },
     {
@@ -114,7 +114,7 @@
       "fidelity": "max_public_global_dem_poles_filled",
       "required_for_shape_runnable": false,
       "published_md5": "e7920a303f46707d57fe72eab5f6b1aa",
-      "storage_note": "source cache on /media/peterc/SCRATCH/simulation_rendering_sources; symlinked here",
+      "storage_note": "may be a link to a source cache outside the asset root",
       "map_projection": "equirectangular, -180..180 E, int16 m above the MOLA areoid, 128 ppd"
     },
     {

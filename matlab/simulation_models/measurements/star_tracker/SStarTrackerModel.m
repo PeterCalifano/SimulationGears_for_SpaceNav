@@ -12,7 +12,6 @@ classdef SStarTrackerModel < CBaseDatastruct
     % different units stay separate. The HYDRA profiles publish no correlation scale.
     % Units: rad, s and rad/s. Rotation vectors and roots are in ST axes (X, Y cross-boresight,
     % Z roll about the boresight).
-    % Design: gtsam-space-nav doc/developments/star_tracker_error_model_proposal.md.
     % -----------------------------------------------------------------------------------------
     %% REFERENCES
     % Piot et al., Data fusion with Hydra Star Tracker on Spot6, EUCASS 2013, Tables 1-6, pp. 5-7.

@@ -1,7 +1,7 @@
 # Radiometric camera binding
 
 Status, 22 Dec 2026: the camera binding and the camera catalogue are built and tested in this
-repository. The closed-loop hosts (nav-system and COSMICA) do not use them from committed code yet.
+repository. The closed-loop simulators do not use them from committed code yet.
 
 ## 1. Purpose
 
@@ -97,12 +97,12 @@ Camera catalogue:
 - [ ] Import the eight `SDefaultCameras` presets of nav-frontend and remove that class.
 - [x] Keep the exposure limits in the sensor metadata only. `CSensorCamera.dExposureLimits_s` gives
       them to the caller.
-- [ ] nav-system and COSMICA read the exposure limits from `CSensorCamera.dExposureLimits_s`.
+- [ ] The closed-loop simulators read the exposure limits from `CSensorCamera.dExposureLimits_s`.
 
 Closed loop:
 
-- [ ] nav-system acquires through `CSensorCamera` when the run gives one.
-- [ ] COSMICA selects the camera in its run profile, uses the camera ids of the catalogue and derives
+- [ ] The navigation loop acquires through `CSensorCamera` when the run gives one.
+- [ ] The simulator selects the camera in its run profile, uses the camera ids of the catalogue and derives
       the detector seed from the scenario seed.
 - [ ] Short closed-loop run with the physical camera on one maintained profile.
 
@@ -119,6 +119,5 @@ Validation:
   https://www.emva.org/wp-content/uploads/EMVA1288Linear_4.0Release.pdf
 - J. R. Janesick, Photon Transfer: DN -> lambda, SPIE Press, 2007. doi:10.1117/3.725073
 - G. C. Holst, T. S. Lomheim, CMOS/CCD Sensors and Camera Systems, 2nd ed., SPIE Press, 2011.
-- onsemi, AR0331/D 1/3-inch 3.1 Mp CMOS digital image sensor, Rev. 15, May 2022.
 - G. Kopp, J. L. Lean, A new, lower value of total solar irradiance, Geophys. Res. Lett. 38, L01706,
   2011. doi:10.1029/2010GL045777

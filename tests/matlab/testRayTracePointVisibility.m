@@ -99,13 +99,8 @@ strFcnOptions.bPointsAreMeshVertices = true;
 
 strTargetBody = objTargetEmulator.getTargetStruct();
 
-charRootDirRadiometricRGB_RT = getenv('WS_RENDER');
-
-if not(isempty(charRootDirRadiometricRGB_RT))
-    charRootDirRadiometricRGB_RT = fullfile(charRootDirRadiometricRGB_RT, "radiometric-rgb-raytracer");
-else
-    charRootDirRadiometricRGB_RT = fullfile(getenv('HOME'), "devDir", "rendering-sw", "radiometric-rgb-raytracer");
-end
+% Optional external ray tracer: a folder of WS_RENDER. The tests that need it skip without it.
+charRootDirRadiometricRGB_RT = fullfile(getenv('WS_RENDER'), "radiometric-rgb-raytracer");
 
 testCase.TestData.charShapeModelPath = charShapeModelPath;
 testCase.TestData.objShapeModel = objShapeModel;

@@ -254,7 +254,7 @@ wrong geometry for four registered bodies.
   `scenarios/Apophis/assets` metakernel path; the registry moved it to the asset root on
   21 Sep 2026 (`e784dbf6`). The test now expects `assets/bodies/apophis/spice/mk/metakernel.mk`.
 - [x] `testSimulationObjects` was a script that called the removed `includeDirectories` and read
-  Itokawa kernels from a local nav-backend path. Its kernel-loader and DSK steps are covered by
+  Itokawa kernels from a local path. Its kernel-loader and DSK steps are covered by
   `testCSPICEkerLoader` and `testDefineShapeModel`. It is replaced by `testCTargetEmulator`, which
   checks vertex sampling and ID or column queries on an octahedron.
 - [x] `testRayTracePointVisibility` read a removed local OBJ (`rendering-sw/data/asteroids`). It

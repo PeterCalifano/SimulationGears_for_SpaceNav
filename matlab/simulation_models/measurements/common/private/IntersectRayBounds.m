@@ -7,7 +7,7 @@ function [bHit, dEntry] = IntersectRayBounds( ...
 %% DESCRIPTION
 % Intersect a ray interval with conservative axis-aligned bounds.
 % Handle exactly zero direction components without multiplying zero by infinity.
-% Apply the RCS-1 origin/parameter slack only to candidate bounds; triangle
+% Apply the origin/parameter slack only to candidate bounds; triangle
 % acceptance retains the exact query interval.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
@@ -23,7 +23,7 @@ function [bHit, dEntry] = IntersectRayBounds( ...
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 05-10-2026  Pietro Califano, Codex (GPT-6)  Add reusable prepared triangle tracing.
-% 07-10-2026  Pietro Califano, Codex (GPT-6)  Adapt RCS-1 conservative bounds with cached reciprocals.
+% 07-10-2026  Pietro Califano, Codex (GPT-6)  Adapt conservative bounds with cached reciprocals.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % None.

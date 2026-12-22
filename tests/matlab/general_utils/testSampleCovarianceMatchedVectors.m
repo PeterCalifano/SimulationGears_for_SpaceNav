@@ -73,7 +73,7 @@ verifyEqual(testCase, rand(objRandomStream, 1, 4), ...
                       rand(objReferenceStream, 1, 4));
 end
 
-function testEnumPreservesCosmicaConfigurationToken(testCase)
+function testEnumKeepsConfigurationToken(testCase)
 enumDistribution = EnumCovarianceSamplingDistribution.FromConfigValue('uniform_ellipsoid');
 
 verifyEqual(testCase, enumDistribution, ...

@@ -1,7 +1,6 @@
 # Native SRP inputs and construction
 
-The full implementation checklist lives in the gtsam-space-nav `feature/srp-lut-bias` worktree,
-at `doc/developments/native_srp_lut_development_plan.md`. This repository owns the panel law,
+This repository owns the panel law,
 opaque shadow sampling and artifact construction; the estimator has no runtime dependency on it.
 
 Build with the normal native CMake entry point. The standalone `srp_lut` program is controlled by

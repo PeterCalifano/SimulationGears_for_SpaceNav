@@ -4,7 +4,7 @@ function [bHit, dDistance, dIntersectionPoint, ui32TriangleId] = TraceTriangleRa
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
 % Trace a prepared mesh using an exact flat scan or bounded binary BVH.
-% Adapt RCS-1 nearest-hit traversal (9b6a2d47) to mutable numeric geometry,
+% Adapt the nearest-hit traversal of an earlier LiDAR simulator to mutable numeric geometry,
 % bounded-depth storage and application-independent query intervals.
 % Use any-hit for occlusion and nearest-hit for ranges. Preserve source triangle
 % IDs and choose the lowest source ID for exactly tied nearest distances.
@@ -29,7 +29,7 @@ function [bHit, dDistance, dIntersectionPoint, ui32TriangleId] = TraceTriangleRa
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 05-10-2026  Pietro Califano, Codex (GPT-6)  Add reusable prepared triangle tracing.
-% 07-10-2026  Pietro Califano, Codex (GPT-6)  Reuse RCS-1 direction terms and conservative ray bounds.
+% 07-10-2026  Pietro Califano, Codex (GPT-6)  Reuse direction terms and conservative ray bounds.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % TraceTriangleRayArrays.

@@ -11,9 +11,9 @@ function [dCovST_Rad2, dWhiteSigmaRad] = ComputeStarTrackerCovariance(strModel, 
 % In behavioural mode the white roots sigma_T are scaled by the optional rate and exposure gain
 % table and by the optional star-count gain curve. A query outside the knots of an axis with two
 % or more knots raises an error; a singleton axis is constant.
-% Design: gtsam-space-nav doc/developments/star_tracker_error_model_proposal.md. The noise
-% terms follow the user decisions of 12 Dec; the gains follow Sec. 2, "Rate, star count and
-% quality".
+% References: ECSS-E-ST-60-20C Rev. 2 (2019), pp. 20-23, for the error classes. Wei et al.,
+% Sensors 14(3), 2014, pp. 4927-4929, doi:10.3390/s140304914, for the effect of rate and exposure.
+% NASA/TM-2013-208641 Vol. 10, Eq. (3.13), for the effect of the star count.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
 % strModel        Resolved SStarTrackerModel settings.

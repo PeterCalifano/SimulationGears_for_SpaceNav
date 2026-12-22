@@ -61,9 +61,7 @@ normal documentation artifact; it does not publish a website.
 
 Use `matlab/SetupSimGears.m` to load the MATLAB model library and its MathCore
 dependency. Keep host-side asset resolution and provenance separate from the
-numeric runtime force inputs. Maintain interface contracts and examples here;
-track review status and dated validation in the
-[provider consolidation plan](developments/simulationgears_worktree_consolidation_plan_20260929.md).
+numeric runtime force inputs.
 
 ### Kernel bundles and segmented SPK states
 

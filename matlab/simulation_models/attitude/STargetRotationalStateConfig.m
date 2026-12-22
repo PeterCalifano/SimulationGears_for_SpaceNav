@@ -385,8 +385,8 @@ classdef STargetRotationalStateConfig < CBaseDatastruct
             %     enumDynamicsModel)
             % -------------------------------------------------------------------------------------------------
             %% DESCRIPTION
-            % Validate one perturbation realization of the fixed-field schema shared by COSMICA
-            % materialization, ApplyTargetRotationalStatePerturbation and perturbation_provenance, and return
+            % Validate one perturbation realization of the fixed-field schema shared by the caller's
+            % configuration, ApplyTargetRotationalStatePerturbation and perturbation_provenance, and return
             % it with a uint32 seed and double column error vectors. An unapplied realization must carry zero
             % errors, an applied one a positive seed, and constant-rate truth a zero inertia chart error.
             % -------------------------------------------------------------------------------------------------
