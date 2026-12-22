@@ -15,7 +15,8 @@ function [varImage, strDiagnostics, varRawImage, strSurfaceLabels, fLinearDetect
 % Reject native detector providers before applying hosted stochastic image errors.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
-% objRequest  SImageRequest with positions in the renderer's mesh length unit.
+% objRequest  SImageRequest with positions in the renderer's mesh length unit
+%             and a commanded exposure of zero.
 % objRenderer Spectra protocol (setLightPosition, setCameraPose, renderFrame,
 %             getImageRGBA), or Blender renderImage protocol. Mutated in place.
 % options     Blender quaternion/port settings and opt-in same-render dense labels.
@@ -40,6 +41,7 @@ function [varImage, strDiagnostics, varRawImage, strSurfaceLabels, fLinearDetect
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass; image prefixes match the varying class.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Decode packed RGBA locally; name the Blender frame as text.
 % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Share pose submission with physical acquisition.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Reject a commanded exposure.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % Image Processing Toolbox; a Spectra or Blender renderer object supplied by the caller.
@@ -62,6 +64,10 @@ arguments (Output)
     strSurfaceLabels (1,1) struct
     fLinearDetectorImage (:,:) single {mustBeReal, mustBeFinite}
 end
+
+% A preview has no exposure, so a commanded one belongs to the physical camera.
+assert(objRequest.dExposure_s == 0, 'RenderCameraFrame:CommandedExposure', ...
+    'Preview images have no exposure. Use CSensorCamera to render a commanded exposure.');
 
 % Initialize the values that only some branches assign
 strSurfaceLabels = struct();

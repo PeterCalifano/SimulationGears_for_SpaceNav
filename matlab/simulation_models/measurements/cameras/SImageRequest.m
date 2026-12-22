@@ -28,15 +28,11 @@ classdef SImageRequest
     % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
     % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Carry the camera command with the pose.
     % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Share the continuous command limits in seconds.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the exposure limits; the sensor metadata gives them.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % MATLAB only. See RunCameraFrameExample for representative use/output.
     % -------------------------------------------------------------------------------------------------------------
-
-    properties (Constant)
-        % Exposure interval of the onboard auto-exposure, in seconds.
-        dExposureLimits_s = [1e-6, 0.020]
-    end
 
     properties (SetAccess = immutable)
         ui32TimestampID (1,1) uint32

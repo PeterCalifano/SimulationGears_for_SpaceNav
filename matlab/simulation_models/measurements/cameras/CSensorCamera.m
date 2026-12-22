@@ -8,6 +8,8 @@ classdef (Sealed) CSensorCamera < handle
     % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Bind geometry and radiometry once.
     % 18-12-2026  Pietro Califano, Claude (Opus 5.5)  Add bEnableDetectorNoise to acquire without noise.
     % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Read the Bayer tile and the light-collection model as enums.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Take the exposure limits from the sensor metadata.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the camera values before any renderer call.
     % --------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % CCameraIntrinsics, spectra_rt, SImageRequest, SubmitSpectraFrame, CodesToUint8WithoutBias,
@@ -16,12 +18,14 @@ classdef (Sealed) CSensorCamera < handle
 
     properties (SetAccess = private)
         dWorldUnit_m (1,1) double
+
+        % Shortest and longest commanded exposure, from the sensor metadata.
+        dExposureLimits_s (1,2) double
     end
 
     properties (Access = private)
         objRenderer
         dLastFrame (1,1) double = -1
-        dExposureLimits_s (1,2) double
         dSunRadius_m (1,1) double
         enumBayerPattern (1,1) EnumBayerPattern
         bEnableDetectorNoise (1,1) logical
@@ -29,21 +33,24 @@ classdef (Sealed) CSensorCamera < handle
 
     methods
         function self = CSensorCamera(objRenderer, objCamera, dSensitivity, dExposure_s, ...
-                                      dExposureLimits_s, ui64Seed, dSunRadius_m, bEnableDetectorNoise)
+                                      ui64Seed, dSunRadius_m, bEnableDetectorNoise)
             %% SIGNATURE
             % self = CSensorCamera(objRenderer, objCamera, dSensitivity, dExposure_s, ...
-            %                      dExposureLimits_s, ui64Seed, dSunRadius_m, bEnableDetectorNoise)
+            %                      ui64Seed, dSunRadius_m, bEnableDetectorNoise)
             % --------------------------------------------------------------------------------------
             %% DESCRIPTION
             % Configure the camera of a renderer whose scene is already built. Spectra-RT measures the
             % principal point from the image corner. MATLAB pixel centres start at (1,1).
+            % A missing read noise or dark current counts as zero and gives a warning. Any other missing
+            % detector value is an error.
             % --------------------------------------------------------------------------------------
             %% INPUT
             % objRenderer           Scene with calibrated illumination and built geometry.
-            % objCamera             Physical intrinsics and validated detector metadata.
+            % objCamera             Physical intrinsics and sensor metadata. A principal point off the
+            %                       image centre needs a Spectra-RT build that applies it.
             % dSensitivity          Relative sensitivity of each pixel.
-            % dExposure_s           Initial integration duration in seconds.
-            % dExposureLimits_s     Inclusive allowed durations in seconds.
+            % dExposure_s           Initial integration duration in seconds, inside the limits of the
+            %                       sensor metadata.
             % ui64Seed              Detector stream key.
             % dSunRadius_m          Physical radius of the moving source in metres.
             % bEnableDetectorNoise  Draw shot, dark and read noise. False keeps the mean signal and
@@ -55,6 +62,9 @@ classdef (Sealed) CSensorCamera < handle
             %% CHANGELOG
             % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Apply typed camera parameters.
             % 18-12-2026  Pietro Califano, Claude (Opus 5.5)  Add bEnableDetectorNoise.
+            % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Name missing values, apply the scalar
+            %                                                 transmittance, check that the renderer
+            %                                                 applies the principal point.
             % --------------------------------------------------------------------------------------
             %% DEPENDENCIES
             % spectra_rt.SCameraGeometry, spectra_rt.SCameraRadiometry.
@@ -66,7 +76,6 @@ classdef (Sealed) CSensorCamera < handle
                 objCamera (1,1) CCameraIntrinsics
                 dSensitivity (:,:) double {mustBeFinite, mustBeNonnegative}
                 dExposure_s (1,1) double {mustBeFinite, mustBePositive}
-                dExposureLimits_s (1,2) double {mustBeFinite, mustBePositive}
                 ui64Seed (1,1) uint64
                 dSunRadius_m (1,1) double {mustBeFinite, mustBePositive}
                 bEnableDetectorNoise (1,1) logical = true
@@ -75,30 +84,55 @@ classdef (Sealed) CSensorCamera < handle
                 self (1,1) CSensorCamera
             end
 
-            % Check the renderer bindings, the initial exposure and the calibration before any renderer call.
-            assert(ismethod(objRenderer, 'configureCameraParameters') && ...
-                ismethod(objRenderer, 'setFilmExposureTime_s'), 'CSensorCamera:Provider', ...
-                'Load the Spectra-RT physical camera bindings.');
-            assert(dExposure_s >= dExposureLimits_s(1) && dExposure_s <= dExposureLimits_s(2), ...
-                'CSensorCamera:Exposure', 'Invalid initial integration time.');
+            % Check that the metadata describes a physical detector and names every value it needs.
             objMetadata = objCamera.objSensorMetadata;
             assert(objMetadata.enumBayerPattern ~= EnumBayerPattern.NONE && ...
                 objMetadata.enumLightCollectionModel ~= EnumLightCollectionModel.NONE && ...
                 isequal(size(dSensitivity), objCamera.ImageSize), ...
                 'CSensorCamera:Calibration', 'Supply a complete sensor and one sensitivity value per pixel.');
+            charNeeded = ["dGainElectronsPerDN", "dFullWellElectrons", "dDetectorBitDepth", ...
+                "dOffsetElectrons", "dFNumber", "dPixelPitchMicrometers", "dExposureLimits_s"];
+            bMissing = arrayfun(@(charName) isempty(objMetadata.(charName)), charNeeded);
+            assert(~any(bMissing), 'CSensorCamera:MissingValue', 'The sensor metadata has no %s.', ...
+                strjoin(charNeeded(bMissing), ', '));
+
+            % Check the values that the renderer or the 8-bit conversion cannot represent.
+            assert(objMetadata.dDetectorBitDepth >= 8 && objMetadata.dDetectorBitDepth <= 16 && ...
+                objMetadata.dOffsetElectrons >= 0, 'CSensorCamera:Digitization', ...
+                'Give a bit depth from 8 to 16 and a nonnegative offset.');
+
+            % A Spectra-RT build without this getter always projects through the image centre.
+            bAppliesPrincipalPoint = ismethod(objRenderer, 'getCameraPrincipalPointEigen_px');
+            dCentre_px = (flip(objCamera.ImageSize) + 1) / 2;
+            assert(bAppliesPrincipalPoint || isequal(objCamera.PrincipalPoint, dCentre_px), ...
+                'CSensorCamera:PrincipalPoint', ['The principal point %s px is not the image centre ', ...
+                '%s px. This Spectra-RT build does not apply the principal point.'], ...
+                mat2str(objCamera.PrincipalPoint), mat2str(dCentre_px));
+
+            self.dExposureLimits_s = objMetadata.dExposureLimits_s;
+            assert(dExposure_s >= self.dExposureLimits_s(1) && dExposure_s <= self.dExposureLimits_s(2), ...
+                'CSensorCamera:Exposure', 'Initial exposure outside the limits of the camera.');
+            assert(ismethod(objRenderer, 'configureCameraParameters') && ...
+                ismethod(objRenderer, 'setFilmExposureTime_s'), 'CSensorCamera:Provider', ...
+                'Load the Spectra-RT physical camera bindings.');
 
             % Pass the geometry in millimetres and micrometres.
             dPitch_um = objMetadata.dPixelPitchMicrometers(:);
             dFocal_mm = objCamera.FocalLength(:) .* dPitch_um / 1000;
+            dPrincipal_px = objCamera.PrincipalPoint(:) - 0.5;
             objGeometry = spectra_rt.SCameraGeometry(objCamera.ImageSize(2), objCamera.ImageSize(1), ...
-                dFocal_mm, objCamera.PrincipalPoint(:) - 0.5, dPitch_um);
+                dFocal_mm, dPrincipal_px, dPitch_um);
 
-            % Pass the optics transmission and the detector response as wavelength tables.
-            dOptics = [objMetadata.dOpticsWavelengthNm(:), objMetadata.dOpticsTransmittanceSamples(:)];
-            if isempty(dOptics)
+            % Pass the detector response and the optics transmission as wavelength tables. A scalar
+            % transmission is constant over the wavelengths of the response.
+            dResponse = [objMetadata.dQuantumEfficiencyWavelengthNm(:), objMetadata.dWavebandQuantumEfficiency];
+            if ~isempty(objMetadata.dOpticsTransmittanceSamples)
+                dOptics = [objMetadata.dOpticsWavelengthNm(:), objMetadata.dOpticsTransmittanceSamples(:)];
+            elseif ~isempty(objMetadata.dOpticsTransmittance)
+                dOptics = [dResponse([1, end], 1), repmat(objMetadata.dOpticsTransmittance, 2, 1)];
+            else
                 dOptics = [];
             end
-            dResponse = [objMetadata.dQuantumEfficiencyWavelengthNm(:), objMetadata.dWavebandQuantumEfficiency];
             objRadiometry = spectra_rt.SCameraRadiometry(objMetadata.dFNumber, ...
                 objMetadata.enumLightCollectionModel == EnumLightCollectionModel.IDEAL_COSINE_FOURTH, ...
                 dOptics, dResponse, char(objMetadata.enumBayerPattern));
@@ -106,22 +140,37 @@ classdef (Sealed) CSensorCamera < handle
                 objMetadata.dGainElectronsPerDN, objMetadata.dOffsetElectrons, dExposure_s);
             objRenderer.configureCameraParameters(objGeometry, objRadiometry);
 
+            % Use zero for a noise source without a value, and name it in a warning.
+            dDarkCurrent_e_per_s = objMetadata.dDarkCurrentElectronsPerSec;
+            if isempty(dDarkCurrent_e_per_s)
+                warning('CSensorCamera:MissingNoise', ...
+                    'The sensor metadata has no dDarkCurrentElectronsPerSec. The camera has no dark current.');
+                dDarkCurrent_e_per_s = 0;
+            end
+            dReadNoiseSigma_e = objMetadata.dReadNoiseSigmaElectrons;
+            if isempty(dReadNoiseSigma_e)
+                warning('CSensorCamera:MissingNoise', ...
+                    'The sensor metadata has no dReadNoiseSigmaElectrons. The camera has no read noise.');
+                dReadNoiseSigma_e = 0;
+            end
+
             % Set the dark current, the read noise and the relative sensitivity of each pixel.
-            objRenderer.setDetectorNoise(objMetadata.dDarkCurrentElectronsPerSec, ...
-                objMetadata.dReadNoiseSigmaElectrons, bEnableDetectorNoise, ui64Seed);
+            objRenderer.setDetectorNoise(dDarkCurrent_e_per_s, dReadNoiseSigma_e, bEnableDetectorNoise, ui64Seed);
             objRenderer.setDetectorResponseMaps(dSensitivity, [], uint32(0), uint32(0));
 
-            % Read the geometry and the exposure back from the renderer.
+            % Read the geometry and the exposure back from the renderer, which stores single precision.
             assert(isequal(flipud(objRenderer.getFrameBufferSizeEigen())', objCamera.ImageSize) && ...
                 all(abs(objRenderer.getCameraFocalLengthEigen_mm() - dFocal_mm) <= 1e-6*dFocal_mm) && ...
                 all(abs(objRenderer.getFilmPixelSizeEigen_um() - dPitch_um) <= 1e-6*dPitch_um) && ...
                 abs(objRenderer.getFilmExposureTime_s() - dExposure_s) <= 1e-6*dExposure_s, ...
                 'CSensorCamera:Geometry', 'The renderer does not hold the requested geometry and exposure.');
+            assert(~bAppliesPrincipalPoint || all(abs(objRenderer.getCameraPrincipalPointEigen_px() - ...
+                dPrincipal_px) <= 1e-6*flip(objCamera.ImageSize(:))), 'CSensorCamera:Geometry', ...
+                'The renderer does not hold the requested principal point.');
 
             self.objRenderer = objRenderer;
             self.dWorldUnit_m = objRenderer.getWorldUnit_m();
             self.dSunRadius_m = dSunRadius_m;
-            self.dExposureLimits_s = dExposureLimits_s;
             self.enumBayerPattern = objMetadata.enumBayerPattern;
             self.bEnableDetectorNoise = bEnableDetectorNoise;
         end
@@ -145,6 +194,7 @@ classdef (Sealed) CSensorCamera < handle
             % 15-12-2026  Pietro Califano, Codex (GPT-6)  Separate the raw codes from the navigation image.
             % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Set exposure and acquire the ADC plane.
             % 18-12-2026  Pietro Califano, Claude (Opus 5.5)  Compare the frame noise flag with the configured one.
+            % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Compare the length unit with a tolerance.
             % --------------------------------------------------------------------------------------------------
             %% DEPENDENCIES
             % SubmitSpectraFrame, CodesToUint8WithoutBias, CSensorFrameFacade.
@@ -167,7 +217,9 @@ classdef (Sealed) CSensorCamera < handle
             assert(dFrame > self.dLastFrame && dFrame <= double(intmax('int32')) && ...
                 (dFrame + 1) * double(self.objRenderer.getNumSampleRaysPerPixel()) <= 2^32, ...
                 'CSensorCamera:FrameID', 'Duplicate, decreasing or overflowing exposure ID.');
-            assert(objRequest.dLengthUnit_m == self.dWorldUnit_m, ...
+
+            % The renderer stores the mesh unit in single precision.
+            assert(abs(objRequest.dLengthUnit_m - self.dWorldUnit_m) <= 1e-6*self.dWorldUnit_m, ...
                 'CSensorCamera:Unit', 'Positions must use the configured mesh unit.');
 
             % Set the exposure, render the frame and read its ADC codes.

@@ -6,6 +6,7 @@ classdef testCodesToUint8WithoutBias < matlab.unittest.TestCase
     %% CHANGELOG
     % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Check known quantized signals with an independent test gain.
     % 16-12-2026  Pietro Califano, Claude (Opus 5.5)  Check bias removal before the 8-bit reduction.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check 10-bit and 16-bit codes.
     % --------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % CodesToUint8WithoutBias, Spectra-RT package converters.
@@ -51,14 +52,24 @@ classdef testCodesToUint8WithoutBias < matlab.unittest.TestCase
             self.verifyEqual(ui8Image, uint8([52, 115, 177]));
         end
 
+        function otherBitDepths(self)
+            % The bias is 166.9 codes. One byte is 4 codes at 10 bits and 256 codes at 16 bits.
+            ui8Image = CodesToUint8WithoutBias([500, 1000], uint8(10), [1, 2], self.dGain_e_per_DN, self.dOffset_e);
+            self.verifyEqual(ui8Image, uint8([83, 208]));
+            ui8Image = CodesToUint8WithoutBias([40000, 65535], uint8(16), [1, 2], self.dGain_e_per_DN, self.dOffset_e);
+            self.verifyEqual(ui8Image, uint8([156, 255]));
+        end
+
         function invalidCodes(self)
             % Out-of-range, non-integer and non-finite codes, a wrong depth and a wrong shape fail before conversion.
             for dValue = [-1, 4096, 8.5, Inf, NaN]
                 self.verifyError(@() CodesToUint8WithoutBias(dValue, uint8(12), [1, 1], ...
                     self.dGain_e_per_DN, self.dOffset_e), 'CodesToUint8WithoutBias:InvalidDN');
             end
-            self.verifyError(@() CodesToUint8WithoutBias(123, uint8(10), [1, 1], ...
-                self.dGain_e_per_DN, self.dOffset_e), 'CodesToUint8WithoutBias:Depth');
+            for ui8Bits = uint8([7, 17])
+                self.verifyError(@() CodesToUint8WithoutBias(123, ui8Bits, [1, 1], ...
+                    self.dGain_e_per_DN, self.dOffset_e), 'CodesToUint8WithoutBias:Depth');
+            end
             self.verifyError(@() CodesToUint8WithoutBias([1, 2], uint8(12), [2, 1], ...
                 self.dGain_e_per_DN, self.dOffset_e), 'CodesToUint8WithoutBias:Shape');
         end

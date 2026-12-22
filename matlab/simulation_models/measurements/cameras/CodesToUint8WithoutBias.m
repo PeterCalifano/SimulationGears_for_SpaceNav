@@ -11,7 +11,7 @@ function ui8Image = CodesToUint8WithoutBias(dCodes, ui8Bits, dSizeHW_px, dGain_e
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
 % dCodes          [HxW double] Integer detector codes, one per pixel.
-% ui8Bits         [1x1 uint8] Detector bit depth, 8 or 12.
+% ui8Bits         [1x1 uint8] Detector bit depth, 8 to 16.
 % dSizeHW_px      [1x2 double] Expected image size.
 % dGain_e_per_DN  [1x1 double] Detector gain in electrons per code.
 % dOffset_e       [1x1 double] Detector offset (bias) in electrons.
@@ -22,6 +22,7 @@ function ui8Image = CodesToUint8WithoutBias(dCodes, ui8Bits, dSizeHW_px, dGain_e
 %% CHANGELOG
 % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Use frame calibration for the bias-free navigation image.
 % 16-12-2026  Pietro Califano, Claude (Opus 5.5)  Remove the sensor bias before the 8-bit reduction.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Accept every bit depth from 8 to 16.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % spectra_rt.ConvertDigitalCodesToElectrons, spectra_rt.ConvertElectronsToDigitalCodes.
@@ -41,7 +42,7 @@ arguments (Output)
 end
 
 % Validate every site before converting the detector plane.
-assert(ui8Bits == 8 || ui8Bits == 12, 'CodesToUint8WithoutBias:Depth', 'Expected 8 or 12 bits.');
+assert(ui8Bits >= 8 && ui8Bits <= 16, 'CodesToUint8WithoutBias:Depth', 'Expected 8 to 16 bits.');
 assert(isequal(size(dCodes), dSizeHW_px), 'CodesToUint8WithoutBias:Shape', 'Expected one code per pixel.');
 dMaxCode_DN = 2^double(ui8Bits) - 1;
 assert(all(isfinite(dCodes(:))) && all(dCodes(:) == fix(dCodes(:))) && ...

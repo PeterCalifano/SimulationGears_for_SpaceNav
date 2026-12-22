@@ -36,8 +36,9 @@
 #                         2^bits - 1.
 #     offset_DN           Dark offset in codes, not negative.
 #     dark_sigma_DN       Short-dark spread in codes, including the quantization spread
-#                         (at least sqrt(1/12) DN).
-#     dark_rate_e_per_s   Dark current in electrons per second per pixel.
+#                         (at least sqrt(1/12) DN), or null when unknown.
+#     dark_rate_e_per_s   Dark current in electrons per second per pixel, or null when unknown.
+#                         The camera uses zero for an unknown value and gives a warning.
 # Plain numbers are constant over wavelength_nm. CSV files sit next to cameras.yml. measured needs
 # COSMICA_CAMERA_CAL_DIR and calibration_files; the loader finds each file there by its SHA-256.
 # Fixed choices (model, flat_field, collection, bayer) ignore case; any other text fails.

@@ -17,6 +17,7 @@ function objTests = testCameraSurfaceQueries()
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass; typed loop counters; scene file via yaml.dumpFile.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Skip the renderer tests when no capable Spectra build is set.
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Skip also when loadMeshModelWithUnits is missing.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Accept both renderer messages for a wrong principal point.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % QueryCameraSurface, RenderCameraFrame, spectra_rt.CSpectralRayTracerWrapper, yaml.
@@ -148,14 +149,14 @@ RequireSpectraSurfaceQueries_(testCase);
 [objRenderer, ~, objRequest, objCleanup] = BuildScene_(1, true); %#ok<ASGLU>
 cellCameras = {CCameraIntrinsics([45, 60], [48, 32], [64, 96]), ...
     CCameraIntrinsics([40, 60], [48.5, 32.5], [64, 96])};
-cellReasons = {'centred', 'focal'};
+charReasons = ["centred", "principal point"; "focal", "focal"];
 
 for ui32CaseIdx = uint32(1):uint32(numel(cellCameras))
     bRejected = false;
     try
         QueryCameraSurface(objRequest, objRenderer, cellCameras{ui32CaseIdx}, [48.5; 32.5]);
     catch objError
-        bRejected = contains(objError.message, cellReasons{ui32CaseIdx});
+        bRejected = contains(objError.message, charReasons(ui32CaseIdx, :));
     end
     verifyTrue(testCase, bRejected, 'Reject calibration that is not represented by the rendered image.');
 end

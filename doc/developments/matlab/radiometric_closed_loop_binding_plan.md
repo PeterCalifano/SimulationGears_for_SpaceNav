@@ -30,9 +30,11 @@ Setup, once per run:
 
 1. Load the scene and build the geometry.
 2. `LoadCameraProfile(charId)`.
-3. `CSensorCamera(...)`. It passes the geometry in millimetres and micrometres, the optics and the
-   response as wavelength tables, the digitization, the noise and the sensitivity map. It then reads
-   the frame size, focal length, pixel pitch and exposure back.
+3. `CSensorCamera(...)`. It checks the camera values, then passes the geometry in millimetres and
+   micrometres, the optics and the response as wavelength tables, the digitization, the noise and the
+   sensitivity map. It then reads the frame size, focal length, pixel pitch and exposure back.
+   A missing read noise or dark current counts as zero and gives a warning. Any other missing detector
+   value is an error that names the value.
 
 Per frame, `CSensorCamera.acquire(objRequest)` sets the exposure, renders, reads the codes and checks
 the frame ID, the exposure and the Bayer tile of the returned frame.
@@ -71,15 +73,11 @@ noise settings.
 
 ## 5. Known limits
 
-- The renderer does not use the principal point yet. An off-centre principal point gives a centred
-  image, without an error.
-- `CSensorCamera` reads the sampled optics transmittance only, not the scalar
-  `dOpticsTransmittance`.
-- An empty read noise or dark current in the metadata fails inside the bindings, also with the noise
-  switched off.
-- The exposure limits are a constructor argument of `CSensorCamera`. They are not read from the
-  metadata.
-- `CodesToUint8WithoutBias` converts 8-bit and 12-bit codes only. The catalogue accepts 8 to 16 bits.
+- An off-centre principal point needs a Spectra-RT build that applies it. `CSensorCamera` finds this
+  out from the getter `getCameraPrincipalPointEigen_px`. With an older build it rejects a principal
+  point that is not the image centre.
+- The onboard camera is separate from the physical camera. If the principal point of the physical
+  camera is off-centre, the caller must give the same point to the onboard camera.
 - The binding needs Spectra-RT functions that are not in a Spectra-RT commit yet. Without them the
   constructor fails with `CSensorCamera:Provider`.
 
@@ -87,8 +85,9 @@ noise settings.
 
 Camera class:
 
-- [ ] Remove the limits of section 5, with one test through `CSensorCamera` for the Bayer order, the
-      optics transmittance, the cosine-fourth falloff and the principal point.
+- [x] Test the Bayer order, the optics transmittance, the cosine-fourth falloff and the principal
+      point through `CSensorCamera`.
+- [x] Accept an off-centre principal point when Spectra-RT applies it.
 - [ ] `acquire` returns the raw codes (`uint16`) as its first and default output. A separate method
       converts them to the 8-bit image and replaces `CodesToUint8WithoutBias`.
 - [ ] Decide if Blender stays a preview-only renderer, and state it in the documentation.
@@ -96,8 +95,9 @@ Camera class:
 Camera catalogue:
 
 - [ ] Import the eight `SDefaultCameras` presets of nav-frontend and remove that class.
-- [ ] nav-system and COSMICA read the exposure limits from the camera metadata. Then remove
-      `SImageRequest.dExposureLimits_s` and the test that keeps it equal to the `wfov` entry.
+- [x] Keep the exposure limits in the sensor metadata only. `CSensorCamera.dExposureLimits_s` gives
+      them to the caller.
+- [ ] nav-system and COSMICA read the exposure limits from `CSensorCamera.dExposureLimits_s`.
 
 Closed loop:
 

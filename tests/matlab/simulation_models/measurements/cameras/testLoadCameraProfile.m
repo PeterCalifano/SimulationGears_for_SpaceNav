@@ -1,8 +1,7 @@
 classdef testLoadCameraProfile < matlab.unittest.TestCase
     %% DESCRIPTION
     % Load fixture camera profiles written to a temporary folder and the tracked catalogue template.
-    % Expected values are the numbers the fixture or the template gives. The last test needs the
-    % untracked catalogue data/cameras/cameras.yml and skips without it.
+    % Expected values are the numbers the fixture or the template gives.
     % --------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Test plain numbers, CSV curves, flat fields, keys.
@@ -10,10 +9,11 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
     % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Load the template; skip without the real catalogue.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test measured flats named in the catalogue.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test the detector and curve ranges.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test a repeated id and null noise; drop the SImageRequest limits.
     % --------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
-    % LoadCameraProfile, ResolveSimGearsDataRoot, SImageRequest, EnumBayerPattern,
-    % EnumLightCollectionModel, DataHash, fitswrite.
+    % LoadCameraProfile, ResolveSimGearsDataRoot, EnumBayerPattern, EnumLightCollectionModel,
+    % DataHash, fitswrite.
     % --------------------------------------------------------------------------------------------------
 
     properties
@@ -119,6 +119,27 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
                 'LoadCameraProfile:UnknownKey');
             self.verifyError(@() LoadCameraProfile("other", self.writeProfile(PlainProfile_())), ...
                 'LoadCameraProfile:UnknownCamera');
+        end
+
+        function nullNoiseIsUnknown(self)
+            % A null noise value leaves the metadata empty. The other noise value is read as given.
+            cellLines = SetKey_(PlainProfile_(), "dark_rate_e_per_s", "3.0");
+            cellLines = SetKey_(cellLines, "dark_sigma_DN", "null");
+            [objCamera, ~] = LoadCameraProfile("plain", self.writeProfile(cellLines));
+            self.verifyEmpty(objCamera.objSensorMetadata.dReadNoiseSigmaElectrons);
+            self.verifyEqual(objCamera.objSensorMetadata.dDarkCurrentElectronsPerSec, 3);
+
+            cellLines = SetKey_(PlainProfile_(), "dark_rate_e_per_s", "null");
+            [objCamera, ~] = LoadCameraProfile("plain", self.writeProfile(cellLines));
+            self.verifyEmpty(objCamera.objSensorMetadata.dDarkCurrentElectronsPerSec);
+            self.verifyNotEmpty(objCamera.objSensorMetadata.dReadNoiseSigmaElectrons);
+        end
+
+        function repeatedCameraFails(self)
+            % Two entries with one id fail, also when they are equal.
+            self.verifyError(@() LoadCameraProfile("plain", ...
+                self.writeProfile([PlainProfile_(); PlainProfile_()])), ...
+                'LoadCameraProfile:RepeatedCamera');
         end
 
         function valueOutsideRangeFails(self)
@@ -236,19 +257,6 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
             catch objError
                 self.verifySubstring(objError.message, "cameras_template.yml");
             end
-        end
-
-        function wfovLimitsMatchRequestConstant(self)
-            % The WFOV profile and SImageRequest.dExposureLimits_s stay equal until the constant goes.
-            % The real catalogue is untracked, so the test skips on machines without it.
-            charCatalogue = fullfile(ResolveSimGearsDataRoot(), "cameras", "cameras.yml");
-            self.assumeTrue(isfile(charCatalogue), ...
-                'Needs the untracked camera catalogue data/cameras/cameras.yml.');
-            self.assumeTrue(isfolder(getenv('COSMICA_CAMERA_CAL_DIR')), ...
-                'Set COSMICA_CAMERA_CAL_DIR to load the WFOV camera.');
-            [objCamera, ~] = LoadCameraProfile("wfov");
-            self.verifyEqual(objCamera.objSensorMetadata.dExposureLimits_s, ...
-                SImageRequest.dExposureLimits_s);
         end
     end
 

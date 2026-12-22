@@ -17,6 +17,7 @@ function objTests = testRenderCameraFrame()
 % 19-10-2026  Pietro Califano, Codex GPT-6  Verify detector normalization diagnostics.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Add the standard header; readability pass.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Cover the RGBA byte order and the Blender frame name.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Reject a commanded exposure.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % SImageRequest, RenderCameraFrame, CCameraRendererFixture, CCameraBlenderRendererFixture.
@@ -125,4 +126,13 @@ verifyError(testCase, @() RenderCameraFrame(objRequest, struct()), 'RenderCamera
 objRenderer = CCameraRendererFixture();
 objRenderer.ui32Image = uint32([]);
 verifyError(testCase, @() RenderCameraFrame(objRequest, objRenderer), 'RenderCameraFrame:InvalidRendererImage');
+end
+
+function testCommandedExposureIsRejected(testCase)
+% A preview has no exposure, so a request with one fails before the renderer runs.
+objRequest = SImageRequest(uint32(1), int32(0), 0, [10; 0; 0], [0; 0; 10], eye(3), zeros(3, 1), eye(3), ...
+    dExposure_s=0.002);
+objRenderer = CCameraRendererFixture();
+verifyError(testCase, @() RenderCameraFrame(objRequest, objRenderer), 'RenderCameraFrame:CommandedExposure');
+verifyEqual(testCase, objRenderer.ui32RenderCount, uint32(0));
 end
