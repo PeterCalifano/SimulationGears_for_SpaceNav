@@ -13,6 +13,7 @@ function objTests = testCameraSensorMetadata()
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Add the standard header; readability pass.
+% 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Test the exposure limits.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % SCameraSensorMetadata, CCameraIntrinsics.
@@ -89,6 +90,21 @@ verifyError(testCase, @() SCameraSensorMetadata('dFNumber', 0), ...
     'MATLAB:validators:mustBePositive');
 verifyError(testCase, @() SCameraSensorMetadata('dOpticsTransmittance', 1.1), ...
     'MATLAB:validators:mustBeInRange');
+end
+
+function testExposureLimitsAreOrderedPairs(testCase)
+% Limits are [shortest, longest] in seconds. Equal values give a fixed exposure.
+objMetadata = SCameraSensorMetadata('dExposureLimits_s', [1e-6, 0.020]);
+objFixed = SCameraSensorMetadata('dExposureLimits_s', [0.004, 0.004]);
+
+verifyEqual(testCase, objMetadata.dExposureLimits_s, [1e-6, 0.020]);
+verifyEqual(testCase, objFixed.dExposureLimits_s, [0.004, 0.004]);
+verifyError(testCase, @() SCameraSensorMetadata('dExposureLimits_s', 0.004), ...
+    'SCameraSensorMetadata:InvalidExposureLimits');
+verifyError(testCase, @() SCameraSensorMetadata('dExposureLimits_s', [0.020, 1e-6]), ...
+    'SCameraSensorMetadata:InvalidExposureLimits');
+verifyError(testCase, @() SCameraSensorMetadata('dExposureLimits_s', [0, 0.020]), ...
+    'MATLAB:validators:mustBePositive');
 end
 
 function testConstantResponsesNeedNoWavelengthGrid(testCase)

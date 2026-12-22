@@ -1,0 +1,67 @@
+# 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Document the camera catalogue layout with a generic example.
+# Camera catalogue template. Copy this file to cameras.yml in the same folder and replace the
+# example with the real cameras. LoadCameraProfile(charId) reads cameras.yml; see README.md.
+#
+# Each top-level key is a camera id: a valid MATLAB name, used once. Every key below is required,
+# except radiometry (omit it for geometry only), wavelength_nm (give it only when a curve uses plain
+# numbers) and calibration_files (give it only when an item is measured).
+# geometry:
+#   model                 pinhole.
+#   size_wh_px            [width, height] in pixels.
+#   principal_xy_px       [x, y] in pixels, MATLAB pixel centres (the first pixel centre is 1).
+#   pitch_um              Pixel pitch in micrometres, equal on both axes.
+#   focal_mm              Focal length in millimetres.
+# radiometry:
+#   f_number              Lens f-number.
+#   exposure_limits_s     [shortest, longest] commanded exposure in seconds.
+#   wavelength_nm         [first, last] support of plain-number curves. Only with plain numbers.
+#   quantum_efficiency    R, G, B numbers, a CSV file (nm, R, G, B) or measured.
+#   optics_transmittance  One number, a CSV file (nm, value) or measured.
+#                         measured: the measured spectral response includes the optics. Use it for
+#                         both or neither.
+#   flat_field            none (uniform) or measured (measured flats G1, R, B, G2; GRBG only).
+#                         With ideal_cosine_fourth, the loader removes the smooth measured shading
+#                         and keeps the pixel structure, because the renderer applies the falloff.
+#   collection            ideal_cosine_fourth or paraxial.
+#   calibration_files     Files in COSMICA_CAMERA_CAL_DIR for the measured items of the entry:
+#     flats_sha256        SHA-256 of the G1, R, B and G2 flats (FITS), for flat_field measured.
+#     response_sha256     SHA-256 of the response spreadsheet, for measured curves.
+#     response_cells      Its cell range on sheet 1: wavelength in nm, G1, R, B, G2.
+#   source                Provenance text.
+#   detector:
+#     bayer               GRBG, RGGB, GBRG or BGGR (2-by-2 tile, top row then bottom row).
+#     bits                ADC bit depth, 8 to 16.
+#     span_e              Charge in electrons that spans the full code range.
+#     saturation_DN       Saturation level in codes above offset_DN. Their sum is at most
+#                         2^bits - 1.
+#     offset_DN           Dark offset in codes, not negative.
+#     dark_sigma_DN       Short-dark spread in codes, including the quantization spread
+#                         (at least sqrt(1/12) DN).
+#     dark_rate_e_per_s   Dark current in electrons per second per pixel.
+# Plain numbers are constant over wavelength_nm. CSV files sit next to cameras.yml. measured needs
+# COSMICA_CAMERA_CAL_DIR and calibration_files; the loader finds each file there by its SHA-256.
+# Fixed choices (model, flat_field, collection, bayer) ignore case; any other text fails.
+example:
+  geometry:
+    model: pinhole
+    size_wh_px: [1024, 768]
+    principal_xy_px: [512.5, 384.5]
+    pitch_um: 5.0
+    focal_mm: 50.0
+  radiometry:
+    f_number: 4.0
+    exposure_limits_s: [1.0e-4, 0.1]
+    wavelength_nm: [400, 700]
+    quantum_efficiency: [0.5, 0.6, 0.4]
+    optics_transmittance: 0.9
+    flat_field: none
+    collection: ideal_cosine_fourth
+    source: "Generic example values, not a real camera"
+    detector:
+      bayer: RGGB
+      bits: 12
+      span_e: 40950
+      saturation_DN: 3900
+      offset_DN: 100
+      dark_sigma_DN: 1.0
+      dark_rate_e_per_s: 1.0

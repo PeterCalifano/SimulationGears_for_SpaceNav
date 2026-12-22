@@ -6,15 +6,17 @@ classdef SCameraSensorMetadata
     % Optional host-side detector and radiometric characteristics in native units.
     % Empty numeric values mean unknown, including unknown ADC bit depth. The
     % record neither selects a noise model nor asserts radiometric calibration.
-    % The renderer applies optics and QE separately; exposure belongs to each
-    % acquisition. No processing, resampling or inference happens in this record.
+    % The renderer applies optics and QE separately. Each acquisition sets its own
+    % exposure inside dExposureLimits_s. No processing, resampling or inference
+    % happens in this record.
     % Example: objMetadata = SCameraSensorMetadata('dGainElectronsPerDN', 312.5);
     % Output: dGainElectronsPerDN is 312.5; the remaining numeric fields are empty.
     % -------------------------------------------------------------------------------------------------------------
     %% INPUT
     % Named detector scalars, pixel pitch [x,y] in micrometers, f-number,
-    % transmission fractions, QE [e-/photon] and provenance. Spectral grids
-    % are positive increasing row vectors [nm]. Band QE has wavelength rows
+    % exposure limits [shortest, longest] in seconds, transmission fractions,
+    % QE [e-/photon] and provenance.
+    % Spectral grids are positive increasing row vectors [nm]. Band QE has wavelength rows
     % and physical-band columns; names, when supplied, match those columns.
     % Scalar QE is constant over the renderer wavelength domain; sampled
     % responses interpolate linearly and vanish outside their support. QE
@@ -31,6 +33,7 @@ classdef SCameraSensorMetadata
     % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
     % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Describe Bayer layout and integrated optics.
     % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Use enums for the Bayer tile and the light-collection model.
+    % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Add the commanded exposure limits in seconds.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % EnumBayerPattern, EnumLightCollectionModel.
@@ -49,6 +52,9 @@ classdef SCameraSensorMetadata
             {mustBeScalarOrEmpty, mustBeReal, mustBeFinite, mustBeInteger, mustBePositive} = []
         dOffsetElectrons (1,:) double ...
             {mustBeScalarOrEmpty, mustBeReal, mustBeFinite} = []
+
+        % Commanded exposure interval [shortest, longest] in seconds.
+        dExposureLimits_s (1,:) double {mustBeReal, mustBeFinite, mustBePositive} = []
 
         % Physical pitch is authored, never inferred from projection geometry.
         dPixelPitchMicrometers (1,:) double {mustBeReal, mustBeFinite, mustBePositive} = []
@@ -87,7 +93,9 @@ classdef SCameraSensorMetadata
             % Dark current is e-/s/photosite; read noise is e- RMS; offset is
             % signed e- added before gain division. Full well is e-, gain is
             % e-/DN, and ADC depth is an integer number of bits (the current
-            % native ADC supports only 1-16). Arrays are stored as supplied.
+            % native ADC supports only 1-16). Exposure limits are [shortest,
+            % longest] in seconds; equal values mean a fixed exposure.
+            % Arrays are stored as supplied.
             % ---------------------------------------------------------------------------------------------------------
             %% OUTPUT
             % self  Value record; source text is provenance, not a mode selector.
@@ -95,6 +103,7 @@ classdef SCameraSensorMetadata
             %% CHANGELOG
             % 16-10-2026  Pietro Califano, Codex gpt-6.1  Add radiometric metadata validation.
             % 11-11-2026  Pietro Califano, Claude Opus 5.5  Add section separators.
+            % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Check the exposure limits.
             % ---------------------------------------------------------------------------------------------------------
             %% DEPENDENCIES
             % None. Host-side construction; no renderer/provider is required.
@@ -112,6 +121,7 @@ classdef SCameraSensorMetadata
                     {mustBeScalarOrEmpty, mustBeReal, mustBeFinite, mustBeInteger, mustBePositive} = []
                 options.dOffsetElectrons (1,:) double ...
                     {mustBeScalarOrEmpty, mustBeReal, mustBeFinite} = []
+                options.dExposureLimits_s (1,:) double {mustBeReal, mustBeFinite, mustBePositive} = []
                 options.dPixelPitchMicrometers (1,:) double ...
                     {mustBeReal, mustBeFinite, mustBePositive} = []
                 options.dFNumber (1,:) double ...
@@ -141,7 +151,7 @@ classdef SCameraSensorMetadata
                 self (1,1) SCameraSensorMetadata
             end
 
-            % Preserve physical axes and strictly ordered wavelength nodes.
+            % Preserve physical axes, strictly ordered wavelength nodes and ordered exposure limits.
             if ~isempty(options.dPixelPitchMicrometers) && numel(options.dPixelPitchMicrometers) ~= 2
                 error('SCameraSensorMetadata:InvalidPixelPitch', ...
                     'Pixel pitch must be empty or contain [x,y] in micrometers.');
@@ -150,6 +160,12 @@ classdef SCameraSensorMetadata
                     any(diff(options.dQuantumEfficiencyWavelengthNm) <= 0)
                 error('SCameraSensorMetadata:InvalidWavelengthGrid', ...
                     'Optics and QE wavelength grids must be strictly increasing in nm.');
+            end
+            if ~isempty(options.dExposureLimits_s)
+                assert(numel(options.dExposureLimits_s) == 2 && ...
+                    options.dExposureLimits_s(1) <= options.dExposureLimits_s(2), ...
+                    'SCameraSensorMetadata:InvalidExposureLimits', ...
+                    'Exposure limits must be empty or [shortest, longest] in seconds.');
             end
 
             % A sampled optical response replaces the scalar, never multiplies it.
@@ -205,6 +221,7 @@ classdef SCameraSensorMetadata
             self.dFullWellElectrons = options.dFullWellElectrons;
             self.dDetectorBitDepth = options.dDetectorBitDepth;
             self.dOffsetElectrons = options.dOffsetElectrons;
+            self.dExposureLimits_s = options.dExposureLimits_s;
 
             % Copy response data without resampling, combining optics/QE or applying noise.
             self.dPixelPitchMicrometers = options.dPixelPitchMicrometers;

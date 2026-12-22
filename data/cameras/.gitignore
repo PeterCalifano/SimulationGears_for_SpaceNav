@@ -1,0 +1,5 @@
+# Keep the real camera catalogue and its curve files untracked.
+*
+!.gitignore
+!cameras_template.yml
+!README.md
