@@ -11,6 +11,7 @@ classdef testSensorIntegration < matlab.unittest.TestCase
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test the camera values through CSensorCamera.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Give the reason when the tests are skipped.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test cameras with an off-centre principal point.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test the raw codes and the 8-bit image.
     % --------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % Spectra-RT, CSensorCamera, MakeSyntheticBayerCamera, SubmitSpectraFrame, QueryCameraSurface,
@@ -133,6 +134,18 @@ classdef testSensorIntegration < matlab.unittest.TestCase
                 self.verifyError(@() objSensor.acquire(PlateRequest_()), 'CSensorCamera:Stale');
                 clear objCleanup;
             end
+        end
+
+        function rawCodesAndByteImage(self)
+            % acquire keeps the 64 DN offset of the sky and codes above one byte on the plate.
+            [objSensor, objRenderer] = PlateSensor_(MakeSyntheticBayerCamera({}, dFocal_px=60));
+            objCleanup = onCleanup(@() objRenderer.cleanup());
+            ui16Raw = objSensor.acquire(PlateRequest_(dCameraPosition=[0; 0; -4]));
+            self.verifyEqual(ui16Raw(1, 1), uint16(64));
+            self.verifyGreaterThan(ui16Raw(64, 64), 255);
+
+            % With 12 bits, one byte is 16 codes above the offset.
+            self.verifyEqual(objSensor.convertRawToUint8(uint16([0, 64; 1664, 4095])), uint8([0, 0; 100, 252]));
         end
 
         function missingNoiseSourceIsZero(self)
@@ -322,10 +335,9 @@ end
     dMeshUnit_m=options.dMeshUnit_m);
 objCleanup = onCleanup(@() objRenderer.cleanup());
 objRenderer.setNumSampleRaysPerPixel(options.ui32RaysPerPixel);
-[~, ui16Raw] = objSensor.acquire(PlateRequest_( ...
+dCodes_DN = double(objSensor.acquire(PlateRequest_( ...
     dCameraPosition=options.dCameraPosition, ...
-    dMeshUnit_m=options.dMeshUnit_m));
-dCodes_DN = double(ui16Raw);
+    dMeshUnit_m=options.dMeshUnit_m)));
 end
 
 function RequirePrincipalPoint_(testCase)

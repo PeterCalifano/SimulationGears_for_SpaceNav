@@ -1,7 +1,8 @@
 classdef (Sealed) CSensorCamera < handle
     %% DESCRIPTION
     % Physical camera rendered by Spectra-RT. The constructor passes the camera geometry, optics,
-    % detector response and noise to the renderer. acquire renders one frame and reads its ADC codes.
+    % detector response and noise to the renderer. acquire renders one frame and returns its raw ADC
+    % codes. convertRawToUint8 gives the 8-bit image of a raw frame.
     % The calibration comes with objCamera and its sensor metadata.
     % --------------------------------------------------------------------------------------------------
     %% CHANGELOG
@@ -10,9 +11,10 @@ classdef (Sealed) CSensorCamera < handle
     % 21-12-2026  Pietro Califano, Claude (Opus 5.5)  Read the Bayer tile and the light-collection model as enums.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Take the exposure limits from the sensor metadata.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the camera values before any renderer call.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Return the raw codes; convert to 8 bits in a method.
     % --------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
-    % CCameraIntrinsics, spectra_rt, SImageRequest, SubmitSpectraFrame, CodesToUint8WithoutBias,
+    % CCameraIntrinsics, spectra_rt, SImageRequest, SubmitSpectraFrame, ConvertRawToUint8,
     % EnumBayerPattern, EnumLightCollectionModel.
     % --------------------------------------------------------------------------------------------------
 
@@ -27,6 +29,9 @@ classdef (Sealed) CSensorCamera < handle
         objRenderer
         dLastFrame (1,1) double = -1
         dSunRadius_m (1,1) double
+        dBitDepth (1,1) double
+        dGain_e_per_DN (1,1) double
+        dOffset_e (1,1) double
         enumBayerPattern (1,1) EnumBayerPattern
         bEnableDetectorNoise (1,1) logical
     end
@@ -171,33 +176,36 @@ classdef (Sealed) CSensorCamera < handle
             self.objRenderer = objRenderer;
             self.dWorldUnit_m = objRenderer.getWorldUnit_m();
             self.dSunRadius_m = dSunRadius_m;
+            self.dBitDepth = objMetadata.dDetectorBitDepth;
+            self.dGain_e_per_DN = objMetadata.dGainElectronsPerDN;
+            self.dOffset_e = objMetadata.dOffsetElectrons;
             self.enumBayerPattern = objMetadata.enumBayerPattern;
             self.bEnableDetectorNoise = bEnableDetectorNoise;
         end
 
-        function [ui8Image, ui16Raw] = acquire(self, objRequest)
+        function ui16Raw = acquire(self, objRequest)
             %% SIGNATURE
-            % [ui8Image, ui16Raw] = self.acquire(objRequest)
+            % ui16Raw = self.acquire(objRequest)
             % --------------------------------------------------------------------------------------------------
             %% DESCRIPTION
-            % Render one frame and read its ADC codes. Navigation receives only the 8-bit image.
+            % Render one frame and return its ADC codes as read, with the detector offset.
             % --------------------------------------------------------------------------------------------------
             %% INPUT
             % self          Configured sensor.
             % objRequest    One pose, with strictly increasing timestamp ID.
             % --------------------------------------------------------------------------------------------------
             %% OUTPUT
-            % ui8Image      8-bit image without the detector offset.
-            % ui16Raw       ADC codes as read, for saving the raw frame.
+            % ui16Raw       ADC codes at the bit depth of the detector.
             % --------------------------------------------------------------------------------------------------
             %% CHANGELOG
             % 15-12-2026  Pietro Califano, Codex (GPT-6)  Separate the raw codes from the navigation image.
             % 16-12-2026  Pietro Califano, Codex (gpt-6.3-astra)  Set exposure and acquire the ADC plane.
             % 18-12-2026  Pietro Califano, Claude (Opus 5.5)  Compare the frame noise flag with the configured one.
             % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Compare the length unit with a tolerance.
+            % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Return the raw codes only.
             % --------------------------------------------------------------------------------------------------
             %% DEPENDENCIES
-            % SubmitSpectraFrame, CodesToUint8WithoutBias, CSensorFrameFacade.
+            % SubmitSpectraFrame, CSensorFrameFacade.
             % --------------------------------------------------------------------------------------------------
 
             %% Function code
@@ -207,7 +215,6 @@ classdef (Sealed) CSensorCamera < handle
                 objRequest (1,1) SImageRequest
             end
             arguments (Output)
-                ui8Image (:,:) uint8
                 ui16Raw (:,:) uint16
             end
 
@@ -238,12 +245,42 @@ classdef (Sealed) CSensorCamera < handle
                 strMeta.sample_noise == self.bEnableDetectorNoise, ...
                 'CSensorCamera:Stale', 'Unexpected detector frame, exposure or readout.');
 
-            dCodes = objFrame.getDigitalCodes();
-            ui8Image = CodesToUint8WithoutBias(dCodes, uint8(strMeta.detector_bit_depth), ...
-                [strMeta.height_px, strMeta.width_px], strMeta.gain_electrons_per_DN, strMeta.offset_electrons);
-            if nargout > 1
-                ui16Raw = uint16(dCodes);
+            % The binding returns the uint16 codes as doubles.
+            ui16Raw = uint16(objFrame.getDigitalCodes());
+        end
+
+        function ui8Image = convertRawToUint8(self, ui16Raw)
+            %% SIGNATURE
+            % ui8Image = self.convertRawToUint8(ui16Raw)
+            % --------------------------------------------------------------------------------------------------
+            %% DESCRIPTION
+            % Convert raw codes of this camera to the 8-bit image without the detector offset.
+            % --------------------------------------------------------------------------------------------------
+            %% INPUT
+            % self          Configured sensor.
+            % ui16Raw       Raw codes from acquire.
+            % --------------------------------------------------------------------------------------------------
+            %% OUTPUT
+            % ui8Image      8-bit image, zero at the detector offset.
+            % --------------------------------------------------------------------------------------------------
+            %% CHANGELOG
+            % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Split the conversion from acquire.
+            % --------------------------------------------------------------------------------------------------
+            %% DEPENDENCIES
+            % ConvertRawToUint8.
+            % --------------------------------------------------------------------------------------------------
+
+            %% Function code
+
+            arguments (Input)
+                self (1,1) CSensorCamera
+                ui16Raw (:,:)
             end
+            arguments (Output)
+                ui8Image (:,:) uint8
+            end
+
+            ui8Image = ConvertRawToUint8(ui16Raw, self.dBitDepth, self.dGain_e_per_DN, self.dOffset_e);
         end
     end
 end

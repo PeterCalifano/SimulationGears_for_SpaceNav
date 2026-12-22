@@ -22,7 +22,7 @@ written for the renderer.
 | `CSensorCamera` | Passes the camera to the renderer once, then renders one frame per request |
 | `SImageRequest` | Pose, Sun direction, frame ID and commanded exposure of one frame |
 | `SubmitSpectraFrame` | Renders one request, shared by the preview and the physical camera |
-| `CodesToUint8WithoutBias` | Removes the detector offset and converts the codes to the 8-bit image |
+| `ConvertRawToUint8` | Removes the detector offset and converts the raw codes to the 8-bit image |
 | `AssertNoHostedEffects` | Rejects MATLAB image effects on a physical frame |
 | `AssertHostedCameraNoiseCompatible` | Rejects MATLAB noise on a renderer with a configured sensor |
 
@@ -37,7 +37,8 @@ Setup, once per run:
    value is an error that names the value.
 
 Per frame, `CSensorCamera.acquire(objRequest)` sets the exposure, renders, reads the codes and checks
-the frame ID, the exposure and the Bayer tile of the returned frame.
+the frame ID, the exposure and the Bayer tile of the returned frame. It returns the raw codes as
+`uint16`, with the detector offset. `CSensorCamera.convertRawToUint8(ui16Raw)` gives the 8-bit image.
 
 `bEnableDetectorNoise=false` keeps the mean signal, the mean dark charge, the full-well clipping and
 the quantization, and draws no shot, dark or read noise.
@@ -88,8 +89,7 @@ Camera class:
 - [x] Test the Bayer order, the optics transmittance, the cosine-fourth falloff and the principal
       point through `CSensorCamera`.
 - [x] Accept an off-centre principal point when Spectra-RT applies it.
-- [ ] `acquire` returns the raw codes (`uint16`) as its first and default output. A separate method
-      converts them to the 8-bit image and replaces `CodesToUint8WithoutBias`.
+- [x] `acquire` returns the raw codes (`uint16`). `convertRawToUint8` converts them to the 8-bit image.
 - [ ] Decide if Blender stays a preview-only renderer, and state it in the documentation.
 
 Camera catalogue:
