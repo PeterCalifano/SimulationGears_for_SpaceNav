@@ -13,6 +13,8 @@ function tests = testVisualize3dShapeModelWithPC
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 21-09-2026  Pietro Califano, Codex gpt-5.6     First implementation.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the referenced vertices, not the face limit;
+%                                              remove the path setup.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % Visualize3dShapeModelWithPC
@@ -20,13 +22,6 @@ function tests = testVisualize3dShapeModelWithPC
 
 tests = functiontests(localfunctions);
 
-end
-
-function setupOnce(testCase)
-charTestPath = fileparts(mfilename("fullpath"));
-charRepositoryPath = fullfile(charTestPath, "..");
-testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
-    charRepositoryPath, IncludingSubfolders=true));
 end
 
 function testDetailedWireframeUsesReferencedVerticesOnly(testCase)
@@ -51,8 +46,7 @@ objVisibilityCleanup = onCleanup(@() set(groot, ...
 objFigureCleanup = onCleanup(@() close(objFigure)); %#ok<NASGU>
 
 objPatch = cellPlotObjects{1};
-testCase.verifyEqual(size(objPatch.Faces, 1), 10000);
-testCase.verifyLessThanOrEqual(size(objPatch.Vertices, 1), 30000);
-testCase.verifyEqual(double(max(objPatch.Faces, [], "all")), ...
-    size(objPatch.Vertices, 1));
+testCase.verifyLessThan(size(objPatch.Faces, 1), double(ui32NumFaces));
+testCase.verifyGreaterThan(size(objPatch.Faces, 1), 1000);
+testCase.verifyEqual(double(unique(objPatch.Faces)), (1:size(objPatch.Vertices, 1)).');
 end

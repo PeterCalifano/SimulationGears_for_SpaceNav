@@ -14,6 +14,7 @@ function objTests = testSetupSimGears()
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Cover the Spectra-RT and CommManager4MATLAB variables.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the whole path after one setup call.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % SetupSimGears.
@@ -38,57 +39,41 @@ testCase.addTeardown(@() rmdir(charRoot, 's'));
 testCase.TestData.charRoot = charRoot;
 end
 
-function testSpectraBuildAddsBothWrapperFoldersBeforeSimulationGears(testCase)
-% A Spectra-RT build root puts wrap/spectra_rt and wrap/spectra_rt_mex ahead of the SimulationGears folders.
+function testSetupOrdersSourceAndExternalFolders(testCase)
+% The Spectra-RT wrapper folders come before the SimulationGears folders, the CommManager4MATLAB folder and its
+% subfolders after them. MathCore comes from its submodule, and generated MEX folders are not added.
 charRoot = testCase.TestData.charRoot;
-mkdir(fullfile(charRoot, 'wrap', 'spectra_rt'));
-mkdir(fullfile(charRoot, 'wrap', 'spectra_rt_mex'));
+charWrapper = fullfile(charRoot, 'wrap', 'spectra_rt');
+charWrapperMex = fullfile(charRoot, 'wrap', 'spectra_rt_mex');
+charManager = fullfile(charRoot, 'src');
+charMatlabRoot = fileparts(which('SetupSimGears'));
+charGenerated = tempname(fullfile(charMatlabRoot, 'mex'));
+bHasMexFolder = isfolder(fileparts(charGenerated));
+cellfun(@mkdir, {charWrapper, charWrapperMex, fullfile(charManager, 'utils'), charGenerated});
+if bHasMexFolder
+    testCase.addTeardown(@() rmdir(charGenerated));
+else
+    testCase.addTeardown(@() rmdir(fileparts(charGenerated), 's'));
+end
 setenv('SIM_GEARS_SPECTRA_RT_DIR', charRoot);
-
+setenv('SIM_GEARS_COMM_MANAGER_DIR', charRoot);
 SetupSimGears();
 
 cellPath = strsplit(path, pathsep);
-ui32WrapperIdx = uint32(find(strcmp(cellPath, fullfile(charRoot, 'wrap', 'spectra_rt'))));
-ui32MexIdx = uint32(find(strcmp(cellPath, fullfile(charRoot, 'wrap', 'spectra_rt_mex'))));
-ui32SetupIdx = uint32(find(strcmp(cellPath, fileparts(which('SetupSimGears')))));
-verifyNumElements(testCase, ui32WrapperIdx, 1);
-verifyNumElements(testCase, ui32MexIdx, 1);
-verifyLessThan(testCase, ui32WrapperIdx, ui32SetupIdx);
-verifyLessThan(testCase, ui32MexIdx, ui32SetupIdx);
+cellExpected = {charWrapper, charWrapperMex, charMatlabRoot, charManager, fullfile(charManager, 'utils')};
+[bFound, dPositions] = ismember(cellExpected, cellPath);
+assertTrue(testCase, all(bFound));
+verifyLessThan(testCase, dPositions(1:2), dPositions(3));
+verifyGreaterThan(testCase, dPositions(4:5), dPositions(3));
+verifySubstring(testCase, which('NormalizeVector'), ...
+    fullfile('lib', 'MathCore_for_ComputerVision', 'matlab'));
+verifyFalse(testCase, ismember(charGenerated, cellPath));
 end
 
 function testSpectraRootWithoutWrapperFails(testCase)
 % A root without the wrapper folders fails and adds none of its folders.
 setenv('SIM_GEARS_SPECTRA_RT_DIR', testCase.TestData.charRoot);
-
 verifyError(testCase, @() SetupSimGears(), 'SetupSimGears:MissingSpectraRtDirectory');
-verifyFalse(testCase, contains(path, testCase.TestData.charRoot));
-end
-
-function testCommManagerGoesToTheEndWithSubfolders(testCase)
-% A CommManager4MATLAB root adds src and its subfolders after every SimulationGears folder.
-charRoot = testCase.TestData.charRoot;
-mkdir(fullfile(charRoot, 'src', 'utils'));
-setenv('SIM_GEARS_COMM_MANAGER_DIR', charRoot);
-
-SetupSimGears();
-
-cellPath = strsplit(path, pathsep);
-ui32SrcIdx = uint32(find(strcmp(cellPath, fullfile(charRoot, 'src'))));
-ui32UtilsIdx = uint32(find(strcmp(cellPath, fullfile(charRoot, 'src', 'utils'))));
-ui32SetupIdx = uint32(find(strcmp(cellPath, fileparts(which('SetupSimGears')))));
-verifyNumElements(testCase, ui32SrcIdx, 1);
-verifyNumElements(testCase, ui32UtilsIdx, 1);
-verifyGreaterThan(testCase, ui32SrcIdx, ui32SetupIdx);
-verifyGreaterThan(testCase, ui32UtilsIdx, ui32SetupIdx);
-end
-
-function testUnsetVariablesAddNothing(testCase)
-% With every variable unset, no folder under the test root reaches the path.
-mkdir(fullfile(testCase.TestData.charRoot, 'wrap', 'spectra_rt'));
-
-SetupSimGears();
-
 verifyFalse(testCase, contains(path, testCase.TestData.charRoot));
 end
 

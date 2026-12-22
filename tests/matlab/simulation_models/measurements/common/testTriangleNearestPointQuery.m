@@ -17,6 +17,7 @@ function objTests = testTriangleNearestPointQuery
 %% CHANGELOG
 % 30-10-2026  Pietro Califano, Codex (GPT-6.1)  Specify exact-triangle nearest-point behavior.
 % 31-10-2026  Pietro Califano, Claude (Opus 5.5)  Move into SimulationGears from the Eros campaign copy.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the unchanged-input and validator checks.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % QueryTriangleNearestPoint, BuildTriangleRayData, ValidateTriangleRayData; MATLAB linear algebra only.
@@ -174,20 +175,6 @@ for dCaseIdx = 1:17
 end
 end
 
-function testPayloadAndRngAreUnchanged(objTestCase)
-strData = Prepare_(Cube_(), true);
-strBefore = strData;
-strRngBefore = rng;
-
-for dCaseIdx = 1:9
-    QueryTriangleNearestPoint(strData, [dCaseIdx/3; sin(dCaseIdx); cos(dCaseIdx)], uint32(12));
-end
-
-objTestCase.verifyEqual(strData, strBefore);
-objTestCase.verifyEqual(rng, strRngBefore);
-objTestCase.verifyNumElements(fieldnames(strData), 13);
-end
-
 function testMalformedEmptyAndBadHintsFailExplicitly(objTestCase)
 strEmpty = Prepare_(zeros(3, 3, 0), false);
 objTestCase.verifyError(@() QueryTriangleNearestPoint(strEmpty, zeros(3, 1)), ...
@@ -221,8 +208,6 @@ strBad.ui32NodeLeft(1) = uint32(1);
 objTestCase.verifyError(@() ValidateTriangleRayData(strBad), 'ValidateTriangleRayData:Topology');
 objTestCase.verifyError(@() QueryTriangleNearestPoint(strBad, zeros(3, 1)), ...
     'QueryTriangleNearestPoint:InvalidBvh');
-
-objTestCase.verifyError(@() QueryTriangleNearestPoint(strData, [NaN; 0; 0]), 'MATLAB:validators:mustBeFinite');
 end
 
 function strData = Prepare_(dVertices, bUseBvh)

@@ -1,98 +1,88 @@
 classdef testComputeAeroDrag_Gauss < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Unit tests for ComputeAeroDrag_Gauss (atmospheric drag acceleration in RSW frame).
-    % Tests output dimensions, physical direction, altitude dependence, and boundary conditions.
-    % NOTE: Requires kepl2rv on the path.
+    % Check the drag acceleration in the RSW frame (radial, along-track, cross-track) against
+    % perifocal velocities and the published 400 km density of the exponential atmosphere.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Replace size and trend checks by reference
+    %                                                 accelerations; keep the active altitude range.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % ComputeAeroDrag_Gauss, kepl2rv.
     % -------------------------------------------------------------------------------------------------------------
 
     properties (Constant)
-        dMuEarth     = 398600.4418;
-        dRadiusEarth = 6378.137;
+        dMuEarth     = 398600.4418;  % [km^3/s^2]
+        dRadiusEarth = 6378.137;     % [km]
+        dEarthRate   = 7.292e-5;     % [rad/s]
     end
 
     methods (Test)
+        function testEquatorialDragMatchesPerifocalReference(self)
+            % Use an eccentric equatorial orbit at 425 km altitude and 60 deg true anomaly.
+            dEcc = 0.01;
+            dTrueAnom = deg2rad(60);
+            dRadius = self.dRadiusEarth + 425.0;
+            dSemiLatRect = dRadius * (1.0 + dEcc * cos(dTrueAnom));
+            dAccDrag_RSW = ComputeAeroDrag_Gauss(dSemiLatRect / (1.0 - dEcc^2), ...
+                                                 dEcc, ...
+                                                 0.0, ...
+                                                 deg2rad(30), ...
+                                                 deg2rad(75), ...
+                                                 dTrueAnom, ...
+                                                 self.dMuEarth, ...
+                                                 0.01, ...
+                                                 self.dRadiusEarth);
 
-        function testOutputDimension(testCase)
-            dResult = ComputeAeroDrag_Gauss(6800, 0.001, deg2rad(51.6), deg2rad(30), ...
-                                     deg2rad(60), deg2rad(30), testCase.dMuEarth, 0.01, testCase.dRadiusEarth);
-            testCase.verifySize(dResult, [3, 1]);
+            % The atmosphere turns along-track, so only the S velocity changes [m/s].
+            dVelScale = sqrt(self.dMuEarth / dSemiLatRect);
+            dRelVel_RSW = 1e3 * [dVelScale * dEcc * sin(dTrueAnom); ...
+                                 dVelScale * (1.0 + dEcc * cos(dTrueAnom)) - self.dEarthRate * dRadius; ...
+                                 0.0];
+
+            % Density of the 400 km layer: 3.725e-12 kg/m^3 with a 58.515 km scale height.
+            dDensity = 3.725e-12 * exp(-25.0 / 58.515);
+            dExpected_RSW = -0.5 * 0.01 * dDensity * norm(dRelVel_RSW) * dRelVel_RSW * 1e-3;
+            self.verifyEqual(dAccDrag_RSW, dExpected_RSW, 'AbsTol', 1e-12 * norm(dExpected_RSW));
         end
 
-        function testZeroBcoeffGivesZeroDrag(testCase)
-            % With zero ballistic coefficient, drag must vanish
-            dResult = ComputeAeroDrag_Gauss(6800, 0.001, deg2rad(51.6), deg2rad(30), ...
-                                     deg2rad(60), deg2rad(30), testCase.dMuEarth, 0, testCase.dRadiusEarth);
-            testCase.verifyEqual(dResult, zeros(3, 1), 'AbsTol', 1e-20, ...
-                'Zero ballistic coefficient must give zero drag');
+        function testPolarOrbitCrossTrackFollowsEarthRotation(self)
+            % At the ascending node of a polar orbit, W is opposite to the atmosphere motion.
+            dSma = self.dRadiusEarth + 400.0;
+            dAccDrag_RSW = ComputeAeroDrag_Gauss(dSma, ...
+                                                 0.0, ...
+                                                 pi / 2, ...
+                                                 deg2rad(40), ...
+                                                 0.0, ...
+                                                 0.0, ...
+                                                 self.dMuEarth, ...
+                                                 0.01, ...
+                                                 self.dRadiusEarth);
+
+            dOrbitSpeed = sqrt(self.dMuEarth / dSma);
+            self.verifyLessThan(dAccDrag_RSW(2), 0.0);
+            self.verifyEqual(dAccDrag_RSW(3) / dAccDrag_RSW(2), ...
+                             self.dEarthRate * dSma / dOrbitSpeed, 'RelTol', 1e-12);
+            self.verifyEqual(dAccDrag_RSW(1), 0.0, 'AbsTol', 1e-12 * norm(dAccDrag_RSW));
         end
 
-        function testDragDecreasesWithAltitude(testCase)
-            % Higher altitude should produce less drag (exponential atmosphere)
-            dBcoeff = 0.01;
-            dIncl = deg2rad(51.6);
-            dRaan = deg2rad(30);
-            dArgP = deg2rad(60);
-            dTA   = deg2rad(30);
-
-            % Low orbit (altitude ~422 km)
-            dAccLow = ComputeAeroDrag_Gauss(6800, 0.001, dIncl, dRaan, dArgP, dTA, ...
-                                      testCase.dMuEarth, dBcoeff, testCase.dRadiusEarth);
-
-            % Higher orbit (altitude ~1622 km)
-            dAccHigh = ComputeAeroDrag_Gauss(8000, 0.001, dIncl, dRaan, dArgP, dTA, ...
-                                       testCase.dMuEarth, dBcoeff, testCase.dRadiusEarth);
-
-            testCase.verifyGreaterThan(norm(dAccLow), norm(dAccHigh), ...
-                'Lower altitude must produce higher drag acceleration');
+        function testDragActsOnlyInsideAtmosphereRange(self)
+            % The model covers 70 km to 1300 km; the tail above 1000 km is extrapolated.
+            dAltitudes = [50.0, 1250.0, 1350.0];
+            bExpectedActive = [false, true, false];
+            for ui32Case = uint32(1):uint32(numel(dAltitudes))
+                dAccDrag_RSW = ComputeAeroDrag_Gauss(self.dRadiusEarth + dAltitudes(ui32Case), ...
+                                                     0.0, ...
+                                                     deg2rad(45), ...
+                                                     0.0, ...
+                                                     0.0, ...
+                                                     0.0, ...
+                                                     self.dMuEarth, ...
+                                                     0.01, ...
+                                                     self.dRadiusEarth);
+                self.verifyEqual(norm(dAccDrag_RSW) > 0.0, bExpectedActive(ui32Case), ...
+                    sprintf('Wrong activity at %.0f km.', dAltitudes(ui32Case)));
+            end
         end
-
-        function testDragScalesWithBcoeff(testCase)
-            % Drag should scale linearly with ballistic coefficient
-            dIncl = deg2rad(51.6);
-            dRaan = deg2rad(30);
-            dArgP = deg2rad(60);
-            dTA   = deg2rad(30);
-
-            dAcc1 = ComputeAeroDrag_Gauss(6800, 0.001, dIncl, dRaan, dArgP, dTA, ...
-                                    testCase.dMuEarth, 0.01, testCase.dRadiusEarth);
-            dAcc2 = ComputeAeroDrag_Gauss(6800, 0.001, dIncl, dRaan, dArgP, dTA, ...
-                                    testCase.dMuEarth, 0.02, testCase.dRadiusEarth);
-
-            testCase.verifyEqual(norm(dAcc2) / norm(dAcc1), 2, 'RelTol', 1e-10, ...
-                'Drag should scale linearly with ballistic coefficient');
-        end
-
-        function testBelowAtmosphereReturnsZero(testCase)
-            % For altitudes below 70 km, no atmosphere data exists --> zero drag
-            % This requires an orbit with r < R_E + 70 km, i.e., suborbital
-            % We test at altitude ~50 km (SMA ~ 6428 km, circular)
-            dResult = ComputeAeroDrag_Gauss(6428, 0.0, deg2rad(45), 0, 0, 0, ...
-                                      testCase.dMuEarth, 0.01, testCase.dRadiusEarth);
-            testCase.verifyEqual(dResult, zeros(3, 1), 'AbsTol', 1e-20, ...
-                'Below atmosphere model range should return zero drag');
-        end
-
-        function testExtrapolatedTailRemainsActiveBelow1300Km(testCase)
-            dAltitude = 1250;
-
-            dResult = ComputeAeroDrag_Gauss(testCase.dRadiusEarth + dAltitude, 0.0, ...
-                                      deg2rad(45), 0, 0, 0, testCase.dMuEarth, ...
-                                      0.01, testCase.dRadiusEarth);
-
-            testCase.verifyGreaterThan(norm(dResult), 0, ...
-                'Extrapolated atmosphere tail should remain active below 1300 km');
-        end
-
-        function testAbove1300KmReturnsZero(testCase)
-            dAltitude = 1350;
-
-            dResult = ComputeAeroDrag_Gauss(testCase.dRadiusEarth + dAltitude, 0.0, ...
-                                      deg2rad(45), 0, 0, 0, testCase.dMuEarth, ...
-                                      0.01, testCase.dRadiusEarth);
-
-            testCase.verifyEqual(dResult, zeros(3, 1), 'AbsTol', 1e-20, ...
-                'Above 1300 km the drag model must return zero');
-        end
-
     end
 end

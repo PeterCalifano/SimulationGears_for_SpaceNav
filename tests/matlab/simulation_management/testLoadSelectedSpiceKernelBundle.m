@@ -1,267 +1,148 @@
 classdef testLoadSelectedSpiceKernelBundle < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Verify bundle identity, pool ownership and relative asset-root behavior.
-    % The full-bundle check uses installed external assets when available.
+    % Load a small kernel bundle from a temporary asset root and check which kernels are in the SPICE pool after
+    % success and after each error. One case loads the installed bundle of the tracked manifest.
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 27-09-2026  Pietro Califano, Codex gpt-6  Add selected-bundle integrity tests.
     % 29-09-2026  Pietro Califano     Strengthen caller-pool and folder preservation checks.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Use a generated bundle, so that the checks run without the
+    %                                                 installed assets.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
-    % LoadSelectedSpiceKernelBundle, ComputeFileSha256, MICE.
+    % LoadSelectedSpiceKernelBundle, LoadScenarioDataManifest, ComputeFileSha256, MICE.
     % -------------------------------------------------------------------------------------------------------------
 
+    properties
+        charRoot (1,1) string   % Data root and asset root of the generated bundle
+        strManifest struct      % Its manifest: one metakernel, one text kernel and one trajectory
+    end
+
+    methods (TestMethodSetup)
+        function writeBundle(self)
+            % Write the kernels and a copy of the tracked Apophis manifest that lists them.
+            self.assumeNotEmpty(which('cspice_furnsh'), 'Needs the MICE toolbox on the path.');
+            objFixture = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            self.charRoot = objFixture.Folder;
+            self.addTeardown(@cspice_kclear);
+            cspice_kclear();
+
+            writelines(["KPL/MK", "\begindata", "KERNELS_TO_LOAD = ( 'radii.tpc' )", "\begintext"], ...
+                fullfile(self.charRoot, 'bundle.mk'));
+            WriteTextKernel_(fullfile(self.charRoot, 'radii.tpc'), "BODY999_RADII = ( 1 2 3 )");
+            i32Handle = cspice_spkopn(char(fullfile(self.charRoot, 'path.bsp')), 'test', int32(0));
+            cspice_spkw09(i32Handle, int32(-100001), int32(0), 'J2000', 0, 10, 'test', int32(1), ...
+                [1, 1; zeros(5, 2)], [0; 10]);
+            cspice_spkcls(i32Handle);
+
+            self.strManifest = LoadScenarioDataManifest('Apophis');
+            self.strManifest.kernel_bundles = struct('bundle_id', 'test_bundle', ...
+                'trajectory_asset_id', 'test_path', 'source_repository_path', '', ...
+                'meta_kernel', self.createAsset('bundle.mk'), 'loaded_kernels', self.createAsset('radii.tpc'));
+            self.strManifest.external_trajectories = self.createAsset('path.bsp');
+            self.strManifest.external_trajectories.asset_id = 'test_path';
+            self.writeManifest(self.strManifest);
+        end
+    end
+
     methods (Test)
-        function testFileSha256KnownDigest(self)
-            %% SIGNATURE
-            % testFileSha256KnownDigest(self)
-            % ---------------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Verify the streamed digest against a published SHA-256 vector.
-            % ---------------------------------------------------------------------------------------------------------
-            %% INPUT
-            % self    MATLAB unit-test instance.
-            % ---------------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % [-]
-            % ---------------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 27-09-2026  Pietro Califano, Codex gpt-6  First implementation.
-            % ---------------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % ComputeFileSha256, TemporaryFolderFixture.
-            % ---------------------------------------------------------------------------------------------------------
-
-            objFixture = self.applyFixture( ...
-                matlab.unittest.fixtures.TemporaryFolderFixture);
-            charInputFile = fullfile(objFixture.Folder, 'abc.txt');
-            dFileId = fopen(charInputFile, 'wb');
-            self.assertGreaterThan(dFileId, 0);
-            objFileCleanup = onCleanup(@() fclose(dFileId)); %#ok<NASGU>
-            fwrite(dFileId, uint8('abc'));
-            clear objFileCleanup
-
-            self.verifyEqual(ComputeFileSha256(charInputFile), ...
+        function testDigestOfPublishedVector(self)
+            % FIPS 180-2, appendix B.1: SHA-256 of "abc"
+            charFile = fullfile(self.charRoot, 'abc.txt');
+            dFileId = fopen(charFile, 'w');
+            fprintf(dFileId, 'abc');
+            fclose(dFileId);
+            self.verifyEqual(ComputeFileSha256(charFile), ...
                 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
         end
 
-        function testWrongHashDoesNotChangeSpicePool(self)
-            %% SIGNATURE
-            % testWrongHashDoesNotChangeSpicePool(self)
-            % ---------------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Reject a changed bundle manifest before clearing or loading kernels.
-            % ---------------------------------------------------------------------------------------------------------
-            %% INPUT
-            % self    MATLAB unit-test instance.
-            % ---------------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % [-]
-            % ---------------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 27-09-2026  Pietro Califano, Codex gpt-6  First implementation.
-            % ---------------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % LoadSelectedSpiceKernelBundle, LoadScenarioDataManifest, MICE.
-            % ---------------------------------------------------------------------------------------------------------
+        function testBundleReplacesThePool(self)
+            % The bundle replaces a kernel of the caller. A relative asset root starts at the working folder.
+            objFixture = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charCallerKernel = fullfile(objFixture.Folder, 'caller.tpc');
+            WriteTextKernel_(charCallerKernel, "BODY998_RADII = ( 4 5 6 )");
+            cspice_furnsh(charCallerKernel);
+            [charParent, charName] = fileparts(self.charRoot);
+            self.applyFixture(matlab.unittest.fixtures.CurrentFolderFixture(charParent));
+            charFolder = pwd;
 
-            self.assumeNotEmpty(which('cspice_furnsh'), 'MICE is required.');
-            charAssetRoot = char(ResolveSimulationRenderingAssetsRoot());
-            charMetaKernelFile = fullfile(charAssetRoot, 'assets', 'bodies', ...
-                'apophis', 'phase_d', 'mk', 'kernels.mk');
-            self.assumeTrue(isfile(charMetaKernelFile), ...
-                'Phase-D bundle assets are not installed.');
-            self.addTeardown(@cspice_kclear);
+            strBundle = LoadSelectedSpiceKernelBundle('Apophis', 'test_bundle', ...
+                charDataRootPath=self.charRoot, charAssetRootPath=charName);
 
-            objFixture = self.applyFixture( ...
-                matlab.unittest.fixtures.TemporaryFolderFixture);
-            charManifestFolder = fullfile(objFixture.Folder, 'scenarios', 'Apophis');
-            mkdir(charManifestFolder);
-            strManifest = LoadScenarioDataManifest('Apophis');
-            strManifest.kernel_bundles.meta_kernel.sha256 = repmat('0', 1, 64);
-            charManifestFile = fullfile(charManifestFolder, 'manifest.json');
-            dFileId = fopen(charManifestFile, 'wb');
-            self.assertGreaterThan(dFileId, 0);
-            objFileCleanup = onCleanup(@() fclose(dFileId)); %#ok<NASGU>
-            fwrite(dFileId, jsonencode(strManifest));
-            clear objFileCleanup
-
-            % Keep one caller-owned kernel loaded so an accidental pool clear
-            % cannot pass this fail-before-load regression.
-            strAncillary = NormalizeManifestStructArray( ...
-                strManifest.kernel_bundles.loaded_kernels);
-            charCallerKernelFile = char(ResolveScenarioAssetPath( ...
-                strAncillary(1).local_path, charAssetRootPath=string(charAssetRoot)));
-            cspice_kclear();
-            cspice_furnsh(charCallerKernelFile);
-            i32OriginalCount = cspice_ktotal('ALL');
-            self.assertGreaterThan(i32OriginalCount, 0);
-            charOriginalFolder = pwd;
-            self.verifyError(@() LoadSelectedSpiceKernelBundle( ...
-                'Apophis', 'apophis_phase_d_rcs1', ...
-                charDataRootPath=string(objFixture.Folder), ...
-                charAssetRootPath=string(charAssetRoot)), ...
-                'LoadSelectedSpiceKernelBundle:HashMismatch');
-            self.verifyEqual(cspice_ktotal('ALL'), i32OriginalCount);
-            [~, ~, ~, bCallerKernelLoaded] = cspice_kinfo(charCallerKernelFile);
-            self.verifyTrue(bCallerKernelLoaded);
-            self.verifyEqual(pwd, charOriginalFolder);
+            self.verifyEqual(pwd, charFolder);
+            self.verifyEqual(strBundle.ui32LoadedKernelCount, uint32(3));
+            self.verifyEqual(cspice_ktotal('ALL'), 3);
+            self.verifyEqual(cspice_bodvcd(999, 'RADII', 3), [1; 2; 3]);
+            self.verifyFalse(cspice_bodfnd(998, 'RADII'));
+            self.verifyEqual(strBundle.charTrajectoryFile, char(java.io.File( ...
+                fullfile(self.charRoot, 'path.bsp')).getCanonicalPath()));
         end
 
-        function testPhaseDBundleLoadsWithoutDefaultEphemeris(self)
-            %% SIGNATURE
-            % testPhaseDBundleLoadsWithoutDefaultEphemeris(self)
-            % ---------------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Verify the complete registered Phase-D bundle and source-only
-            % spacecraft trajectory load into a clean process pool.
-            % ---------------------------------------------------------------------------------------------------------
-            %% INPUT
-            % self    MATLAB unit-test instance.
-            % ---------------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % [-]
-            % ---------------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 27-09-2026  Pietro Califano, Codex gpt-6  First implementation.
-            % ---------------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % LoadSelectedSpiceKernelBundle, MICE.
-            % ---------------------------------------------------------------------------------------------------------
+        function testRejectedFileKeepsThePool(self)
+            % Every file is checked before the pool is cleared, so the kernels of the caller stay loaded.
+            cspice_furnsh(char(fullfile(self.charRoot, 'radii.tpc')));
+            WriteTextKernel_(fullfile(self.charRoot, 'radii.tpc'), "BODY999_RADII = ( 1 2 4 )");
+            self.verifyLoadError('HashMismatch', 1);
+            delete(fullfile(self.charRoot, 'radii.tpc'));
+            self.verifyLoadError('MissingAsset', 1);
+            strChanged = self.strManifest;
+            strChanged.kernel_bundles.trajectory_asset_id = 'other_path';
+            self.writeManifest(strChanged);
+            self.verifyLoadError('UnknownTrajectory', 1);
+        end
 
-            self.assumeNotEmpty(which('cspice_furnsh'), 'MICE is required.');
-            charAssetRoot = char(ResolveSimulationRenderingAssetsRoot());
-            charMetaKernelFile = fullfile(charAssetRoot, 'assets', 'bodies', ...
-                'apophis', 'phase_d', 'mk', 'kernels.mk');
-            self.assumeTrue(isfile(charMetaKernelFile), ...
-                'Phase-D bundle assets are not installed.');
-            self.addTeardown(@cspice_kclear);
+        function testOtherLoadedFilesClearThePool(self)
+            % The metakernel loads one kernel more than the manifest lists, or a different one.
+            strChanged = self.strManifest;
+            WriteTextKernel_(fullfile(self.charRoot, 'other.tpc'), "BODY997_RADII = ( 7 8 9 )");
+            strChanged.kernel_bundles.loaded_kernels = [self.createAsset('radii.tpc'), self.createAsset('other.tpc')];
+            self.writeManifest(strChanged);
+            self.verifyLoadError('UnexpectedKernelCount', 0);
+            strChanged.kernel_bundles.loaded_kernels = self.createAsset('other.tpc');
+            self.writeManifest(strChanged);
+            self.verifyLoadError('LoadedKernelMismatch', 0);
+        end
 
-            charOriginalFolder = pwd;
-            strBundle = LoadSelectedSpiceKernelBundle( ...
-                'Apophis', 'apophis_phase_d_rcs1');
-            self.verifyEqual(pwd, charOriginalFolder);
-            self.verifyEqual(strBundle.ui32LoadedKernelCount, uint32(12));
-            self.verifyEqual(strBundle.charTrajectorySha256, ...
-                '00dd911ececfa0c1d212a58d9855e3e60b47f5cb3cc0f455700550cd5fd60b80');
-            self.verifyEqual(cspice_ktotal('SPK'), 3);
-
-            charSpkFiles = strings(1, 3);
-            for ui32SpkIdx = uint32(1):uint32(3)
-                [charSpkFile, ~, ~, ~, bFound] = ...
-                    cspice_kdata(int32(ui32SpkIdx), 'SPK');
-                self.assertTrue(bFound);
-                charSpkFiles(ui32SpkIdx) = string(charSpkFile);
+        function testInstalledBundleLoads(self)
+            % The files of the tracked bundle match their digests and load without the default ephemeris.
+            strBundles = LoadScenarioDataManifest('Apophis').kernel_bundles;
+            charMetaKernel = ResolveScenarioAssetPath(strBundles(1).meta_kernel.local_path);
+            self.assumeTrue(isfile(charMetaKernel), "Needs the installed kernel bundle: " + charMetaKernel);
+            strBundle = LoadSelectedSpiceKernelBundle('Apophis', strBundles(1).bundle_id);
+            self.verifyEqual(strBundle.ui32LoadedKernelCount, uint32(numel(strBundles(1).loaded_kernels) + 2));
+            for dKernel = 1:cspice_ktotal('SPK')
+                self.verifyFalse(endsWith(cspice_kdata(dKernel, 'SPK'), '/spk/apophis.bsp'));
             end
-            self.verifyTrue(any(endsWith(charSpkFiles, ...
-                'apophis_hor_000101_500101_v01.bsp')));
-            self.verifyTrue(any(endsWith(charSpkFiles, ...
-                'RCS1_dep2PrEPSSTO_v7.bsp')));
-            self.verifyFalse(any(endsWith(charSpkFiles, ...
-                '/spk/apophis.bsp')));
-        end
-
-        function testLoadedKernelsMatchVerifiedManifest(self)
-            %% SIGNATURE
-            % testLoadedKernelsMatchVerifiedManifest(self)
-            % ---------------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Reject a manifest that hashes a same-count ancillary file set
-            % different from the files actually loaded by its metakernel.
-            % ---------------------------------------------------------------------------------------------------------
-            %% INPUT
-            % self    MATLAB unit-test instance.
-            % ---------------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % [-]
-            % ---------------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 27-09-2026  Pietro Califano, Codex gpt-6  Guard selected-bundle loaded-file identity.
-            % ---------------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % LoadSelectedSpiceKernelBundle, LoadScenarioDataManifest, MICE.
-            % ---------------------------------------------------------------------------------------------------------
-
-            self.assumeNotEmpty(which('cspice_kdata'), 'MICE is required.');
-            charAssetRoot = char(ResolveSimulationRenderingAssetsRoot());
-            charMetaKernelFile = fullfile(charAssetRoot, 'assets', 'bodies', ...
-                'apophis', 'phase_d', 'mk', 'kernels.mk');
-            self.assumeTrue(isfile(charMetaKernelFile), ...
-                'Phase-D bundle assets are not installed.');
-            self.addTeardown(@cspice_kclear);
-
-            % Duplicate a valid hashed entry so count and hash checks pass,
-            % but the declared file set differs from the metakernel load.
-            strManifest = LoadScenarioDataManifest('Apophis');
-            strKernels = NormalizeManifestStructArray( ...
-                strManifest.kernel_bundles.loaded_kernels);
-            strKernels(1) = strKernels(2);
-            strManifest.kernel_bundles.loaded_kernels = strKernels;
-            objFixture = self.applyFixture( ...
-                matlab.unittest.fixtures.TemporaryFolderFixture);
-            charManifestFolder = fullfile(objFixture.Folder, 'scenarios', 'Apophis');
-            mkdir(charManifestFolder);
-            charManifestFile = fullfile(charManifestFolder, 'manifest.json');
-            dFileId = fopen(charManifestFile, 'wb');
-            self.assertGreaterThan(dFileId, 0);
-            objFileCleanup = onCleanup(@() fclose(dFileId)); %#ok<NASGU>
-            fwrite(dFileId, jsonencode(strManifest));
-            clear objFileCleanup
-
-            cspice_kclear();
-            charOriginalFolder = pwd;
-            self.verifyError(@() LoadSelectedSpiceKernelBundle( ...
-                'Apophis', 'apophis_phase_d_rcs1', ...
-                charDataRootPath=string(objFixture.Folder), ...
-                charAssetRootPath=string(charAssetRoot)), ...
-                'LoadSelectedSpiceKernelBundle:LoadedKernelMismatch');
-            self.verifyEqual(cspice_ktotal('ALL'), 0);
-            self.verifyEqual(pwd, charOriginalFolder);
-        end
-
-        function testRelativeAssetRootUsesCallerFolder(self)
-            %% SIGNATURE
-            % testRelativeAssetRootUsesCallerFolder(self)
-            % ---------------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Resolve a relative asset root before changing folders for the
-            % metakernel, independently of Java's process working folder.
-            % ---------------------------------------------------------------------------------------------------------
-            %% INPUT
-            % self    MATLAB unit-test instance.
-            % ---------------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % [-]
-            % ---------------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 29-09-2026  Pietro Califano     Cover relative-root bundle preparation.
-            % ---------------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % LoadSelectedSpiceKernelBundle, onCleanup, MICE.
-            % ---------------------------------------------------------------------------------------------------------
-
-            self.assumeNotEmpty(which('cspice_kdata'), 'MICE is required.');
-            charAssetRoot = char(ResolveSimulationRenderingAssetsRoot());
-            charMetaKernelFile = fullfile(charAssetRoot, 'assets', 'bodies', ...
-                'apophis', 'phase_d', 'mk', 'kernels.mk');
-            self.assumeTrue(isfile(charMetaKernelFile), ...
-                'Phase-D bundle assets are not installed.');
-            self.addTeardown(@cspice_kclear);
-
-            % Change MATLAB's folder without relying on Java to follow it.
-            [charAssetParent, charAssetFolder] = fileparts(charAssetRoot);
-            charOriginalFolder = pwd;
-            objFolderCleanup = onCleanup(@() cd(charOriginalFolder)); %#ok<NASGU>
-            cd(charAssetParent);
-            charCallerFolder = pwd;
-            strBundle = LoadSelectedSpiceKernelBundle( ...
-                'Apophis', 'apophis_phase_d_rcs1', ...
-                charAssetRootPath=string(charAssetFolder));
-
-            self.verifyEqual(strBundle.ui32LoadedKernelCount, uint32(12));
-            self.verifyEqual(strBundle.charMetaKernelFile, ...
-                char(java.io.File(charMetaKernelFile).getCanonicalPath()));
-            self.verifyEqual(pwd, charCallerFolder);
         end
     end
+
+    methods (Access = private)
+        function strAsset = createAsset(self, charName)
+            % Manifest entry of a file in the asset root, with its digest.
+            charDigest = ComputeFileSha256(char(fullfile(self.charRoot, charName)));
+            strAsset = struct('local_path', charName, 'sha256', charDigest);
+        end
+
+        function writeManifest(self, strManifest)
+            charFolder = fullfile(self.charRoot, 'scenarios', 'Apophis');
+            if ~isfolder(charFolder)
+                mkdir(charFolder);
+            end
+            writelines(jsonencode(strManifest), fullfile(charFolder, 'manifest.json'));
+        end
+
+        function verifyLoadError(self, charError, dExpectedKernels)
+            % The load fails with the error, keeps the working folder and leaves the given number of kernels.
+            charFolder = pwd;
+            self.verifyError(@() LoadSelectedSpiceKernelBundle('Apophis', 'test_bundle', ...
+                charDataRootPath=self.charRoot, charAssetRootPath=self.charRoot), ...
+                ['LoadSelectedSpiceKernelBundle:', charError]);
+            self.verifyEqual(pwd, charFolder);
+            self.verifyEqual(cspice_ktotal('ALL'), dExpectedKernels, charError);
+        end
+    end
+end
+
+function WriteTextKernel_(charPath, charAssignment)
+writelines(["KPL/PCK", "\begindata", charAssignment, "\begintext"], charPath);
 end

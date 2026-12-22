@@ -14,24 +14,12 @@ function objTests = testHostedCameraNoiseCompatibility()
 %% CHANGELOG
 % 18-10-2026  Pietro Califano, Codex gpt-6.1  Cover preview noise ownership.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the accepted combinations.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % AssertHostedCameraNoiseCompatible, CNativeDetectorRendererFixture.
 % -------------------------------------------------------------------------------------------------------------
 objTests = functiontests(localfunctions);
-end
-
-function testPreviewProviderRetainsCallerStream(testCase)
-% A preview provider accepts hosted noise; the guard draws nothing and renders nothing.
-strBefore = rng;
-objSettings = SImageErrorsPipelineSettings('bAddShotNoise', true, ...
-    'dSigmaDigitNumRelGenericWN', 5/255);
-objRenderer = CCameraRendererFixture();
-
-AssertHostedCameraNoiseCompatible(objSettings, objRenderer);
-
-verifyEqual(testCase, rng, strBefore);
-verifyEqual(testCase, objRenderer.ui32RenderCount, uint32(0));
 end
 
 function testNativeProviderRejectsHostedStochasticEffects(testCase)
@@ -55,19 +43,22 @@ verifyEqual(testCase, rng, strBefore);
 verifyEqual(testCase, objRenderer.ui32RenderCount, uint32(0));
 end
 
-function testNativeProviderAllowsCleanAndDeterministicEffects(testCase)
-% A native detector provider accepts default settings and deterministic effects only.
-objRenderer = CNativeDetectorRendererFixture();
-objSettings = SImageErrorsPipelineSettings('dSigmaGenericBlur', 0.4, ...
-    'dGammaValue', 2, 'dMeanGenericWN', 1, 'dBloomingProbability', 1, ...
-    'dBrightSpotsPoissonRate', 1);
+function testAllowedCombinationsDrawAndRenderNothing(testCase)
+% A preview provider accepts hosted noise. A native one accepts clean and deterministic settings, also a
+% probability or a rate whose partner is zero.
 strBefore = rng;
+objPreview = CCameraRendererFixture();
+AssertHostedCameraNoiseCompatible(SImageErrorsPipelineSettings('bAddShotNoise', true, ...
+    'dSigmaDigitNumRelGenericWN', 5/255), objPreview);
 
-AssertHostedCameraNoiseCompatible(SImageErrorsPipelineSettings(), objRenderer);
-AssertHostedCameraNoiseCompatible(objSettings, objRenderer);
+objNative = CNativeDetectorRendererFixture();
+AssertHostedCameraNoiseCompatible(SImageErrorsPipelineSettings(), objNative);
+AssertHostedCameraNoiseCompatible(SImageErrorsPipelineSettings('dSigmaGenericBlur', 0.4, ...
+    'dGammaValue', 2, 'dMeanGenericWN', 1, 'dBloomingProbability', 1, 'dBloomPoissonMean', 0, ...
+    'dBrightSpotsProbability', 0, 'dBrightSpotsPoissonRate', 1), objNative);
 
 verifyEqual(testCase, rng, strBefore);
-verifyEqual(testCase, objRenderer.ui32RenderCount, uint32(0));
+verifyEqual(testCase, [objPreview.ui32RenderCount, objNative.ui32RenderCount], uint32([0, 0]));
 end
 
 function testRenderBoundaryRejectsBeforeAcquisition(testCase)

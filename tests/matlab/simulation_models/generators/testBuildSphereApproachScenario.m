@@ -6,8 +6,7 @@ function tests = testBuildSphereApproachScenario
 % Check the analytic sphere-approach scenario: mesh on the sphere with outward triangles, two-body invariants,
 % look-at geometry, cosine slew profile, bit-identity of the step on grids that skip the slew, the state at a
 % time independent of the other grid times, target rotation at constant inertial rate, and the named input
-% errors. MathCore must be on the path (SetupSimGears adds the
-% lib/ submodule; MATHCORE_ROOT, when set, is added on top).
+% errors.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
 % None.
@@ -18,34 +17,19 @@ function tests = testBuildSphereApproachScenario
 %% CHANGELOG
 % 29-10-2026  Pietro Califano, Claude Opus 5.5  First implementation.
 % 29-10-2026  Pietro Califano, Claude Opus 5.5  Test that the state at a time does not depend on the grid.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the path setup.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
-% SetupSimGears, BuildSphereApproachScenario, RotationVectorToDCM, LogMap_SO3toR3 (MathCore).
+% BuildSphereApproachScenario, RotationVectorToDCM, LogMap_SO3toR3 (MathCore).
 % -------------------------------------------------------------------------------------------------------------
 tests = functiontests(localfunctions);
 end
 
 function setupOnce(testCase)
-charRepoRoot = fullfile(fileparts(mfilename('fullpath')), '..', '..', '..', '..');
-testCase.TestData.charOriginalPath = path;
-addpath(fullfile(charRepoRoot, 'matlab'));
-SetupSimGears;
-charMathCoreRoot = getenv('MATHCORE_ROOT');
-if ~isempty(charMathCoreRoot)
-    addpath(genpath(fullfile(charMathCoreRoot, 'matlab')));
-end
-cellRequired = {'rv2kepl', 'PropagateKeplerianElems', 'RotationVectorToDCM', 'LogMap_SO3toR3'};
-bMissing = cellfun(@(charName) exist(charName, 'file') == 0, cellRequired);
-testCase.assertFalse(any(bMissing), sprintf('MathCore functions not on the path: %s', ...
-    strjoin(cellRequired(bMissing), ', ')));
 % Default scene of the image-motion recordings: nominal initial state, 1 s grid of 121 samples.
 testCase.TestData.dPosition0_IN = [0; -300; 3000];
 testCase.TestData.dVelocity0_IN = [0.5; 0.2; -2.0];
 testCase.TestData.dTime_s = 0:120;
-end
-
-function teardownOnce(testCase)
-path(testCase.TestData.charOriginalPath);
 end
 
 function testMeshIsOutwardConvexHullOnSphere(testCase)

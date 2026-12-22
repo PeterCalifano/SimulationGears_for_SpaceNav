@@ -1,19 +1,10 @@
 classdef testSimulateTargetFacetBrightness < matlab.unittest.TestCase
     %% DESCRIPTION
     % Unit tests for facet-based target photometry.
-
-    methods (TestClassSetup)
-
-        function addSimulationGearsPath(~)
-            charTestDir = fileparts(mfilename('fullpath'));
-            charRepoRoot = fullfile(charTestDir, '..', '..', '..', '..');
-            charMatlabRoot = fullfile(charRepoRoot, 'matlab');
-            if isfolder(charMatlabRoot)
-                addpath(genpath(charMatlabRoot));
-            end
-        end
-
-    end
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the path setup.
+    % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
 

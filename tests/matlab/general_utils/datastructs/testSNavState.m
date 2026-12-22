@@ -4,26 +4,13 @@ classdef testSNavState < matlab.unittest.TestCase
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 11-08-2026  Pietro Califano, Codex     Cover the pure kinematic-state boundary.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Drop the checks for removed properties and arguments.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % SNavState.
     % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
-        function testStoresOnlyTimestampedKinematicState(self)
-            objNavState = SNavState(7.5, [1.0; 2.0; 3.0], [0.1; 0.2; 0.3], eye(3));
-            cellLegacyProperties = {"dStateCovariance", "bTriangularCov", "bRequireTimeUpdate", ...
-                "objMaxAPostPose3_NavFrame", "objRot3_NavFromPose", "dMaxAPostVelocity_NavFrame", ...
-                "dJointMarginalPosVel_PoseFrame", "dMarginalPoseCov_PoseFrame", ...
-                "dMarginalVelCov_NavFrame", "dMarginalPoseCov_NavFrame"};
-
-            self.verifyEqual(objNavState.dTimestamp, 7.5, "AbsTol", 0.0);
-            self.verifyEqual(objNavState.getPosVelState(), [1.0; 2.0; 3.0; 0.1; 0.2; 0.3], "AbsTol", 0.0);
-            for ui32PropertyIdx = 1:numel(cellLegacyProperties)
-                self.verifyFalse(isprop(objNavState, cellLegacyProperties{ui32PropertyIdx}));
-            end
-        end
-
         function testValueCopyAndFrameChangePreserveEpoch(self)
             dDCM_NewFromOld = [0.0, -1.0, 0.0; 1.0, 0.0, 0.0; 0.0, 0.0, 1.0];
             objOriginalState = SNavState(12.0, [2.0; -1.0; 4.0], [0.5; -0.2; 0.1], eye(3));
@@ -66,11 +53,6 @@ classdef testSNavState < matlab.unittest.TestCase
 
             self.verifyError(@() objLeftState.composeRightSide(objRightState), ...
                 "SNavState:CompositionTimestampMismatch");
-        end
-
-        function testRejectsLegacyCovarianceConstructorArgument(self)
-            self.verifyError(@() SNavState(1.0, zeros(3,1), zeros(3,1), eye(3), eye(9)), ...
-                "MATLAB:TooManyInputs");
         end
     end
 end

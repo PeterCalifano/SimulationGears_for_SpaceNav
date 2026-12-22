@@ -8,7 +8,7 @@ testFiles = {
     'tests/matlab/simulation_models/dynamics/testRHS_2BPwSTM'
     'tests/matlab/simulation_models/dynamics/testPropagateClohessyWiltshireAnalytical'
     'tests/matlab/simulation_models/dynamics/testEvalRHS_GaussPlanetary'
-    'tests/matlab/simulation_models/measurements/cameras/testPinholeProjectArrayHP'
+    'tests/matlab/simulation_models/measurements/cameras/testPinholeProjection'
     'tests/matlab/simulation_models/measurements/common/testRayTriangleIntersection'
     'tests/matlab/simulation_models/accelerations/testApplyImpulsiveDeltaVError'
     'lib/MathCore_for_SpaceNav/tests/matlab/astrodynamics/testKepl2rv'

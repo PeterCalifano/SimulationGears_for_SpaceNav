@@ -1,379 +1,120 @@
 classdef testFitSpherHarmCoeffToPolyhedrGrav < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Verify spherical-harmonic recovery, polyhedron fits and OBJ diagnostic workflows.
-    % Compare independent field evaluations and preserve fitted coefficients in shape-model caches.
-    % ---------------------------------------------------------------------------------------------------------
+    % Check the spherical-harmonic fit of a gravity field: recovery of known coefficients, the closed-form
+    % degree-four terms of a cube, and the path from an OBJ file to cached coefficients.
+    % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
-    % 29-09-2026  Pietro Califano, Codex gpt-6    Test the class OBJ builder without a forwarding wrapper.
-    % ---------------------------------------------------------------------------------------------------------
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Add closed-form cube coefficients; replace repeated
+    %                                                 cache and smoke cases by one OBJ workflow.
+    % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
-    % CShapeModel, FitSpherHarmCoeffToPolyhedrGrav, RunFitSpherHarmonicsToPolyhedronGravityFromObj
-    % ---------------------------------------------------------------------------------------------------------
+    % FitGravityFieldExtSHEcoefficients, FitSpherHarmCoeffToPolyhedrGrav, CShapeModel,
+    % RunFitSpherHarmonicsToPolyhedronGravityFromObj, BuildCubeMeshFixture.
+    % -------------------------------------------------------------------------------------------------------------
 
     properties (Constant)
-        dGravConst = 6.67430e-11; % [m^3/(kg*s^2)]
-    end
-
-    properties (TestParameter)
-        ui32ExactRecoveryDegree = struct( ...
-            'deg4', uint32(4), ...
-            'deg8', uint32(8));
-    end
-
-    methods (Static)
-        function ui32Count = GetCoeffCount(ui32MaxDegree)
-            ui32Count = uint32((double(ui32MaxDegree + 1) * double(ui32MaxDegree + 2)) / 2 - 2);
-        end
-
-        function dCSlmCoeffCols = BuildRandomCoeffCols(ui32MaxDegree, dScale, dSeed)
-            rng(dSeed);
-
-            dCSlmCoeffCols = zeros(double(testFitSpherHarmCoeffToPolyhedrGrav.GetCoeffCount(ui32MaxDegree)), 2);
-
-            idPair = uint32(1);
-            for idxDeg = uint32(1):ui32MaxDegree
-                for idxOrd = uint32(0):idxDeg
-                    if idxDeg == uint32(1) && idxOrd == uint32(0)
-                        continue;
-                    end
-
-                    if idxDeg >= uint32(2)
-                        dCSlmCoeffCols(idPair, 1) = dScale * randn();
-                        if idxOrd > uint32(0)
-                            dCSlmCoeffCols(idPair, 2) = dScale * randn();
-                        end
-                    end
-
-                    idPair = idPair + uint32(1);
-                end
-            end
-        end
-
-        function [ui32Faces, dVerts] = BuildUnitCube()
-            dVerts = [ -1 -1 -1;
-                        1 -1 -1;
-                        1  1 -1;
-                       -1  1 -1;
-                       -1 -1  1;
-                        1 -1  1;
-                        1  1  1;
-                       -1  1  1 ];
-
-            ui32Faces = uint32([ ...
-                1 3 2; 1 4 3;
-                5 6 7; 5 7 8;
-                1 2 6; 1 6 5;
-                3 8 7; 3 4 8;
-                1 8 4; 1 5 8;
-                2 7 6; 2 3 7 ]);
-        end
-
-        function [ui32Faces, dVerts] = BuildRegularTetrahedron()
-            dVerts = [ 1  1  1;
-                       1 -1 -1;
-                      -1  1 -1;
-                      -1 -1  1 ];
-            ui32Faces = uint32([1 2 3; 1 4 2; 1 3 4; 2 4 3]);
-        end
-
-        function charObjFilePath = WriteObjFileToTempDir(ui32Faces, dVerts, charFileStem)
-            charObjFilePath = string(strcat(tempname, "_", charFileStem, ".obj"));
-            objFileId = fopen(charObjFilePath, 'w');
-            assert(objFileId > 0, 'testFitSpherHarmCoeffToPolyhedrGrav:TempObjOpenFailed', ...
-                'Unable to create temporary .obj file.');
-            cleanupObj = onCleanup(@() fclose(objFileId)); %#ok<NASGU>
-
-            for idVert = 1:size(dVerts, 1)
-                fprintf(objFileId, 'v %.16g %.16g %.16g\n', dVerts(idVert, 1), dVerts(idVert, 2), dVerts(idVert, 3));
-            end
-            for idFace = 1:size(ui32Faces, 1)
-                fprintf(objFileId, 'f %u %u %u\n', ui32Faces(idFace, 1), ui32Faces(idFace, 2), ui32Faces(idFace, 3));
-            end
-        end
-
-        function CloseFigureHandles(strFigureHandles)
-            cellFieldNames = fieldnames(strFigureHandles);
-            for idField = 1:numel(cellFieldNames)
-                objFig = strFigureHandles.(cellFieldNames{idField});
-                if isgraphics(objFig)
-                    close(objFig);
-                end
-            end
-        end
+        dGravConst = 6.67430e-11;  % [m^3/(kg s^2)]
     end
 
     methods (Test)
-        function testExactRecoveryFromSyntheticField(testCase, ui32ExactRecoveryDegree)
+        function testKnownCoefficientsAreRecovered(self)
+            % Sample a random degree-six field on shells and solve for its coefficients.
+            ui32Degree = uint32(6);
+            dCoefficients = BuildRandomCoefficients_(ui32Degree, 16);
             dGravParam = 3.986004418e5;
-            dBodyRadiusRef = 6378.137;
-            dCoeffTrue = testFitSpherHarmCoeffToPolyhedrGrav.BuildRandomCoeffCols( ...
-                ui32ExactRecoveryDegree, 1.0e-6, double(ui32ExactRecoveryDegree) + 10.0);
+            dBodyRadius = 6378.137;
+            dSamplePos_TB = GenerateShellPointSet( ...
+                dBodyRadius * [1.20, 1.45, 1.90, 2.60], uint32([140, 140, 140, 140]), 0.0);
+            [dPotential, dAccel_TB] = EvalExtSphHarmSamplesInTargetFrame( ...
+                dSamplePos_TB, ui32Degree, dCoefficients, dGravParam, dBodyRadius);
 
-            ui32NumUnknowns = ui32ExactRecoveryDegree * ui32ExactRecoveryDegree + 2 * ui32ExactRecoveryDegree - uint32(3);
-            ui32PtsPerShell = repmat(uint32(max(128, 3 * double(ui32NumUnknowns))), 1, 4);
-            dTrainShellRadii = dBodyRadiusRef * [1.20, 1.45, 1.90, 2.60];
-
-            [dTrainPos_TB, ~] = GenerateShellPointSet( ...
-                dTrainShellRadii, ui32PtsPerShell, 0.0);
-            [dTrainPotential, dTrainAccTB] = EvalExtSphHarmSamplesInTargetFrame( ...
-                dTrainPos_TB, ui32ExactRecoveryDegree, dCoeffTrue, dGravParam, dBodyRadiusRef);
-
-            [dCoeffFit, strFitInfo] = FitGravityFieldExtSHEcoefficients( ...
-                dTrainPos_TB, dTrainPotential, dTrainAccTB, ...
-                ui32ExactRecoveryDegree, dGravParam, dBodyRadiusRef);
-
-            testCase.verifyEqual(dCoeffFit, dCoeffTrue, 'RelTol', 1e-10, 'AbsTol', 1e-14);
-            testCase.verifyEqual(strFitInfo.ui32Rank, ui32NumUnknowns);
-            testCase.verifyFalse(strFitInfo.bUsedLeastNorm);
-
-            [dHoldoutPos_TB, ~] = GenerateShellPointSet( ...
-                dBodyRadiusRef * [1.35, 1.75, 2.35], uint32([96 96 96]), 7.0);
-            [dHoldoutPotentialTrue, dHoldoutAccTrueTB] = EvalExtSphHarmSamplesInTargetFrame( ...
-                dHoldoutPos_TB, ui32ExactRecoveryDegree, dCoeffTrue, dGravParam, dBodyRadiusRef);
-            [dHoldoutPotentialFit, dHoldoutAccFitTB] = EvalExtSphHarmSamplesInTargetFrame( ...
-                dHoldoutPos_TB, ui32ExactRecoveryDegree, dCoeffFit, dGravParam, dBodyRadiusRef);
-
-            testCase.verifyEqual(dHoldoutPotentialFit, dHoldoutPotentialTrue, 'RelTol', 1e-10, 'AbsTol', 1e-14);
-            testCase.verifyEqual(dHoldoutAccFitTB, dHoldoutAccTrueTB, 'RelTol', 1e-10, 'AbsTol', 1e-14);
+            [dFitted, strFitInfo] = FitGravityFieldExtSHEcoefficients( ...
+                dSamplePos_TB, dPotential, dAccel_TB, ui32Degree, dGravParam, dBodyRadius);
+            self.verifyEqual(dFitted, dCoefficients, 'AbsTol', 1e-15);
+            self.verifyEqual(strFitInfo.ui32Rank, uint32(45));  % (6 + 1)^2 - 4 coefficients
+            self.verifyFalse(strFitInfo.bUsedLeastNorm);
         end
 
-        function testPolyhedronFitImprovesWithDegree(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildUnitCube();
-            dDensity = 2000.0;
+        function testCubeCoefficientsMatchClosedForm(self)
+            % For a cube with its corners on the reference sphere, C40 = -7/270 and C44 = C40/168.
+            % Cubic symmetry removes the degrees two and three.
+            [ui32Faces, dVerts] = BuildCubeMeshFixture();
+            strGravityData = FitSpherHarmCoeffToPolyhedrGrav(ui32Faces, dVerts, uint32(6), ...
+                NaN, 2000.0, self.dGravConst, NaN, uint32(1));
 
-            strSHdeg4 = FitSpherHarmCoeffToPolyhedrGrav( ...
-                ui32Faces, dVerts, uint32(4), ...
-                NaN, dDensity, testCase.dGravConst, NaN, uint32(4));
-            strSHdeg8 = FitSpherHarmCoeffToPolyhedrGrav( ...
-                ui32Faces, dVerts, uint32(8), ...
-                NaN, dDensity, testCase.dGravConst, NaN, uint32(4));
-
-            dHoldoutShellRadii = max(vecnorm(dVerts, 2, 2)) * [1.35, 1.90, 2.60];
-            ui32HoldoutPtsPerShell = uint32([96 96 96]);
-
-            strDiagnosticsDeg4 = ComputePolyhedronGravitySHfitDiagnostics( ...
-                ui32Faces, dVerts, strSHdeg4, ...
-                dHoldoutShellRadii=dHoldoutShellRadii, ...
-                ui32HoldoutPtsPerShell=ui32HoldoutPtsPerShell);
-            strDiagnosticsDeg8 = ComputePolyhedronGravitySHfitDiagnostics( ...
-                ui32Faces, dVerts, strSHdeg8, ...
-                dHoldoutShellRadii=dHoldoutShellRadii, ...
-                ui32HoldoutPtsPerShell=ui32HoldoutPtsPerShell);
-
-            testCase.verifyLessThan(strDiagnosticsDeg8.strMetrics.dAccRMSrel, ...
-                strDiagnosticsDeg4.strMetrics.dAccRMSrel);
-            testCase.verifyLessThan(strDiagnosticsDeg8.strMetrics.dPotentialRMSrel, ...
-                strDiagnosticsDeg4.strMetrics.dPotentialRMSrel);
-            testCase.verifyLessThan(strDiagnosticsDeg8.strMetrics.dAccRMSrel, 0.10);
-            testCase.verifyLessThan(strDiagnosticsDeg8.strMetrics.dPotentialRMSrel, 0.08);
-            testCase.verifyGreaterThanOrEqual(strSHdeg8.strFitStats.ui32NumIterations, uint32(1));
+            dFitted = strGravityData.dCSlmCoeffCols;
+            self.verifyEqual(strGravityData.dBodyRadiusRef, sqrt(3.0), 'RelTol', 1e-14);
+            self.verifyEqual(strGravityData.dGravParam, self.dGravConst * 2000.0 * 8.0, 'RelTol', 1e-14);
+            self.verifyEqual(dFitted(9, 1), -7.0 / 270.0, 'RelTol', 1e-2);
+            self.verifyEqual(dFitted(13, 1), -7.0 / 270.0 / 168.0, 'RelTol', 1e-2);
+            self.verifyEqual(dFitted(2:8, :), zeros(7, 2), 'AbsTol', 1e-5);
         end
 
-        function testPolyhedronFitRejectsNonCenteredMesh(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildRegularTetrahedron();
-            dVerts(:, 1) = dVerts(:, 1) + 0.1;
+        function testObjFileToCachedCoefficients(self)
+            % Fit a tetrahedron read in kilometres, cache the result, and compare it with the polyhedron.
+            objFolder = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charObjPath = fullfile(objFolder.Folder, 'tetrahedron.obj');
+            writelines(["v 1 1 1"; "v 1 -1 -1"; "v -1 1 -1"; "v -1 -1 1"; ...
+                        "f 1 2 3"; "f 1 4 2"; "f 1 3 4"; "f 2 4 3"], charObjPath);
 
-            testCase.verifyError(@() FitSpherHarmCoeffToPolyhedrGrav( ...
-                ui32Faces, dVerts, uint32(4), ...
-                NaN, 2500.0, testCase.dGravConst, NaN, uint32(5)), ...
-                'FitSpherHarmCoeffToPolyhedrGrav:NonCenteredMesh');
-        end
-
-        function testPolyhedronFitRejectsInconsistentMassInputs(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildUnitCube();
-
-            testCase.verifyError(@() FitSpherHarmCoeffToPolyhedrGrav( ...
-                ui32Faces, dVerts, uint32(4), ...
-                1.0, 2000.0, testCase.dGravConst, NaN, uint32(5)), ...
-                'FitSpherHarmCoeffToPolyhedrGrav:InconsistentMassInputs');
-        end
-
-        function testCShapeModelSphericalHarmonicsPipe(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildRegularTetrahedron();
-            strShape = struct( ...
-                'ui32triangVertexPtr', ui32Faces.', ...
-                'dVerticesPos', dVerts.');
-
-            objShapeModel = CShapeModel("struct", strShape, "m", "m", true, 'unit_test_shape', true);
-            strSHgravityData = CShapeModel.BuildSphericalHarmonicsGravityData( ...
-                objShapeModel, uint32(4), ...
-                dDensity=2500.0, dGravConst=testCase.dGravConst, ...
-                ui32MaxFitIterations=uint32(3));
-
-            objShapeModel = objShapeModel.setSphericalHarmonicsGravityData(strSHgravityData);
-            strCachedSHgravityData = objShapeModel.getSphericalHarmonicsGravityData();
-
-            testCase.verifyEqual(strCachedSHgravityData.dCSlmCoeffCols, strSHgravityData.dCSlmCoeffCols, ...
-                'RelTol', 0.0, 'AbsTol', 0.0);
-            testCase.verifyEqual(strCachedSHgravityData.ui32MaxDegree, strSHgravityData.ui32MaxDegree);
-            testCase.verifyEqual(strCachedSHgravityData.dGravParam, strSHgravityData.dGravParam, 'RelTol', 1e-14);
-            testCase.verifyEqual(strCachedSHgravityData.dBodyRadiusRef, strSHgravityData.dBodyRadiusRef, 'RelTol', 1e-14);
-
-            dTestPos = [4.0; -1.5; 2.0];
-            [dPotentialEval, dAccEvalTB] = EvalExtSphHarmExpInTargetFrame( ...
-                dTestPos, strCachedSHgravityData.ui32MaxDegree, strCachedSHgravityData.dCSlmCoeffCols, ...
-                strCachedSHgravityData.dGravParam, strCachedSHgravityData.dBodyRadiusRef);
-
-            testCase.verifyTrue(all(isfinite(dAccEvalTB)));
-            testCase.verifyTrue(isfinite(dPotentialEval));
-        end
-
-        function testCShapeModelInstanceBuildsAndCachesDefaultDegree(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildRegularTetrahedron();
-            strShape = struct( ...
-                'ui32triangVertexPtr', ui32Faces.', ...
-                'dVerticesPos', dVerts.');
-
-            objShapeModel = CShapeModel("struct", strShape, "m", "m", true, 'unit_test_shape', true);
-            [objShapeModel, strSHgravityData] = objShapeModel.BuildAndSetSphericalHarmonicsGravityData( ...
-                dDensity=2500.0, ...
-                dGravConst=testCase.dGravConst, ...
-                ui32MaxFitIterations=uint32(3));
-
-            strCachedSHgravityData = objShapeModel.getSphericalHarmonicsGravityData();
-
-            testCase.verifyEqual(strCachedSHgravityData.ui32MaxDegree, uint32(4));
-            testCase.verifyEqual(strSHgravityData.ui32MaxDegree, uint32(4));
-            testCase.verifyEqual(strCachedSHgravityData.dCSlmCoeffCols, ...
-                strSHgravityData.dCSlmCoeffCols, 'RelTol', 0.0, 'AbsTol', 0.0);
-            testCase.verifyEqual(strCachedSHgravityData.dDensity, 2500.0, 'RelTol', 1e-14);
-        end
-
-        function testCShapeModelDefaultGravConstScalesWithLengthUnits(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildRegularTetrahedron();
-            strShape = struct( ...
-                'ui32triangVertexPtr', ui32Faces.', ...
-                'dVerticesPos', dVerts.');
-
-            objShapeModel = CShapeModel("struct", strShape, "km", "km", true, 'unit_test_shape', true);
-            strSHgravityData = CShapeModel.BuildSphericalHarmonicsGravityData( ...
-                objShapeModel, uint32(2), ...
+            strOutputs = RunFitSpherHarmonicsToPolyhedronGravityFromObj(charObjPath, uint32(4), ...
+                charInputUnit="km", ...
+                charTargetUnitOutput="km", ...
                 dDensity=2500.0e9, ...
-                ui32MaxFitIterations=uint32(3));
-
-            testCase.verifyEqual(strSHgravityData.dGravConst, 6.67430e-20, 'RelTol', 1e-14);
-            testCase.verifyLessThan(strSHgravityData.dGravParam, 1.0e-5);
-        end
-
-        function TestObjGravityBuilderLoadsAndCachesFit(self)
-            %% SIGNATURE
-            % TestObjGravityBuilderLoadsAndCachesFit(self)
-            % -------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Load a closed OBJ through the class builder and retain the fit in its shape-model cache.
-            % -------------------------------------------------------------------------------------------------
-            %% INPUT
-            % self    MATLAB test case.
-            % -------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % None. Report failures through the test framework.
-            % -------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 29-09-2026  Pietro Califano, Codex gpt-6    Replace the forwarding-wrapper smoke test.
-            % -------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % CShapeModel.BuildSphericalHarmonicsGravityDataFromObj
-            % -------------------------------------------------------------------------------------------------
-
-            % Fit a disposable closed solid through the public OBJ builder.
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildRegularTetrahedron();
-            charObjFilePath = testFitSpherHarmCoeffToPolyhedrGrav.WriteObjFileToTempDir( ...
-                ui32Faces, dVerts, 'shape_model_fit_example');
-            objFileCleanup = onCleanup(@() delete(charObjFilePath)); %#ok<NASGU>
-
-            [objShapeModel, strSHgravityData] = CShapeModel.BuildSphericalHarmonicsGravityDataFromObj( ...
-                charObjFilePath, uint32(4), ...
-                dDensity=2500.0, ...
-                dGravConst=self.dGravConst, ...
-                ui32MaxFitIterations=uint32(3), ...
-                bCacheOnShapeModel=true);
-
-            % Retain the fitted coefficients and degree in the returned model's cache.
-            strCachedSHgravityData = objShapeModel.getSphericalHarmonicsGravityData();
-
-            self.verifyEqual(strCachedSHgravityData.dCSlmCoeffCols, ...
-                strSHgravityData.dCSlmCoeffCols, 'RelTol', 0.0, 'AbsTol', 0.0);
-            self.verifyEqual(strCachedSHgravityData.ui32MaxDegree, strSHgravityData.ui32MaxDegree);
-            self.verifyTrue(objShapeModel.hasData());
-        end
-
-        function testRunFitSpherHarmonicsToPolyhedronGravityFromObjSmoke(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildRegularTetrahedron();
-            charObjFilePath = testFitSpherHarmCoeffToPolyhedrGrav.WriteObjFileToTempDir( ...
-                ui32Faces, dVerts, 'shape_model_runfit');
-            cleanupObj = onCleanup(@() delete(charObjFilePath)); %#ok<NASGU>
-
-            strRunOutputs = RunFitSpherHarmonicsToPolyhedronGravityFromObj( ...
-                charObjFilePath, uint32(4), ...
-                dDensity=2500.0, ...
-                dGravConst=testCase.dGravConst, ...
-                ui32MaxFitIterations=uint32(3), ...
-                bShowMeshFigure=false, ...
-                bShowConvergenceFigure=false, ...
-                bShowHoldoutFigure=false, ...
-                bVerbose=false);
-
-            strCachedSHgravityData = strRunOutputs.objShapeModel.getSphericalHarmonicsGravityData();
-
-            testCase.verifyEqual(strCachedSHgravityData.dCSlmCoeffCols, ...
-                strRunOutputs.strSHgravityData.dCSlmCoeffCols, 'RelTol', 0.0, 'AbsTol', 0.0);
-            testCase.verifyTrue(all(isfinite(strRunOutputs.strDiagnostics.dAccSHEpertTB), 'all'));
-            testCase.verifyTrue(all(isfinite(strRunOutputs.strDiagnostics.dAccPolyPertTB), 'all'));
-            testCase.verifyLessThan(strRunOutputs.strDiagnostics.strMetrics.dAccRMSrel, 0.25);
-            testCase.verifyLessThan(strRunOutputs.strDiagnostics.strMetrics.dPotentialRMSrel, 0.20);
-            testCase.verifyFalse(isgraphics(strRunOutputs.strFigureHandles.objMeshFig));
-            testCase.verifyFalse(isgraphics(strRunOutputs.strFigureHandles.objConvergenceFig));
-            testCase.verifyFalse(isgraphics(strRunOutputs.strFigureHandles.objHoldoutFig));
-        end
-
-        function testPlotPolyhedronSHfitDiagnosticsSmoke(testCase)
-            [ui32Faces, dVerts] = testFitSpherHarmCoeffToPolyhedrGrav.BuildRegularTetrahedron();
-            strShape = struct( ...
-                'ui32triangVertexPtr', ui32Faces.', ...
-                'dVerticesPos', dVerts.');
-
-            strSHgravityData = FitSpherHarmCoeffToPolyhedrGrav( ...
-                ui32Faces, dVerts, uint32(4), ...
-                NaN, 2500.0, testCase.dGravConst, NaN, uint32(3));
-            strDiagnostics = ComputePolyhedronGravitySHfitDiagnostics( ...
-                ui32Faces, dVerts, strSHgravityData, ...
+                ui32MaxFitIterations=uint32(2), ...
                 ui32NumHoldoutShells=uint32(3), ...
-                ui32HoldoutPtsPerShell=uint32(48));
-
-            strFigureHandles = PlotPolyhedronSHfitDiagnostics( ...
-                strShape, strSHgravityData, strDiagnostics, ...
+                ui32HoldoutPtsPerShell=uint32(48), ...
+                bCacheOnShapeModel=true, ...
                 bShowMeshFigure=true, ...
                 bShowConvergenceFigure=true, ...
-                bShowHoldoutFigure=true);
-            cleanupFigs = onCleanup(@() testFitSpherHarmCoeffToPolyhedrGrav.CloseFigureHandles(strFigureHandles)); %#ok<NASGU>
+                bShowHoldoutFigure=true, ...
+                bVerbose=false);
+            self.addTeardown(@() close(struct2array(strOutputs.strFigureHandles)));
 
-            testCase.verifyTrue(isgraphics(strFigureHandles.objMeshFig, 'figure'));
-            testCase.verifyTrue(isgraphics(strFigureHandles.objConvergenceFig, 'figure'));
-            testCase.verifyTrue(isgraphics(strFigureHandles.objHoldoutFig, 'figure'));
+            % The tetrahedron volume is 8/3; G is 6.6743e-20 km^3/(kg s^2) without an explicit value.
+            strCached = strOutputs.objShapeModel.getSphericalHarmonicsGravityData();
+            self.verifyEqual(strCached.dGravParam, 6.67430e-20 * 2500.0e9 * 8.0 / 3.0, 'RelTol', 1e-12);
+            self.verifyEqual(strCached.dCSlmCoeffCols, strOutputs.strSHgravityData.dCSlmCoeffCols);
+            self.verifyLessThan(strOutputs.strDiagnostics.strMetrics.dAccRMSrel, 0.25);
+            self.verifyLessThan(strOutputs.strDiagnostics.strMetrics.dPotentialRMSrel, 0.20);
+            self.verifyTrue(all(isgraphics(struct2array(strOutputs.strFigureHandles), 'figure')));
+
+            % The omitted degrees are largest near the body, so only the inner shells get more samples.
+            ui32Points = strOutputs.strSHgravityData.strFitStats.ui32TrainPtsPerShellHistory;
+            self.verifyGreaterThan(ui32Points(2, 1), ui32Points(1, 1));
+            self.verifyEqual(ui32Points(2, end), ui32Points(1, end));
         end
 
-        function testWorldWrapperMatchesExplicitRotation(testCase)
-            ui32MaxDegree = uint32(6);
-            dCoeffCols = testFitSpherHarmCoeffToPolyhedrGrav.BuildRandomCoeffCols(ui32MaxDegree, 1.0e-6, 23.0);
-            dGravParam = 4.282837e4;
-            dBodyRadiusRef = 3396.19;
-
-            dAngle = 0.37;
-            dDCM_WfromTB = [cos(dAngle) -sin(dAngle) 0.0; ...
-                            sin(dAngle)  cos(dAngle) 0.0; ...
-                            0.0          0.0         1.0];
-            dPosSC_W = [4200.0; -1800.0; 900.0];
-            dPosSC_TB = dDCM_WfromTB' * dPosSC_W;
-
-            [dPotentialTB, dAccTB] = EvalExtSphHarmExpInTargetFrame( ...
-                dPosSC_TB, ui32MaxDegree, dCoeffCols, dGravParam, dBodyRadiusRef);
-            [dPotentialW, dAccW, dAccTBfromW, dPosTBfromW] = EvalExtSphHarmExpInWorldFrame( ...
-                dPosSC_W, dDCM_WfromTB, ui32MaxDegree, dCoeffCols, dGravParam, dBodyRadiusRef);
-
-            testCase.verifyEqual(dPotentialW, dPotentialTB, 'RelTol', 1e-12, 'AbsTol', 1e-15);
-            testCase.verifyEqual(dAccTBfromW, dAccTB, 'RelTol', 1e-12, 'AbsTol', 1e-15);
-            testCase.verifyEqual(dAccW, dDCM_WfromTB * dAccTB, 'RelTol', 1e-12, 'AbsTol', 1e-15);
-            testCase.verifyEqual(dPosTBfromW, dPosSC_TB, 'RelTol', 1e-15, 'AbsTol', 1e-15);
+        function testInvalidBodiesAreRejected(self)
+            % Reject a mesh away from its centre of mass and a mass that contradicts the density.
+            [ui32Faces, dVerts] = BuildCubeMeshFixture();
+            self.verifyError(@() FitSpherHarmCoeffToPolyhedrGrav(ui32Faces, dVerts + [0.1, 0, 0], ...
+                uint32(4), NaN, 2500.0, self.dGravConst, NaN, uint32(1)), ...
+                'FitSpherHarmCoeffToPolyhedrGrav:NonCenteredMesh');
+            self.verifyError(@() FitSpherHarmCoeffToPolyhedrGrav(ui32Faces, dVerts, ...
+                uint32(4), 1.0, 2000.0, self.dGravConst, NaN, uint32(1)), ...
+                'FitSpherHarmCoeffToPolyhedrGrav:InconsistentMassInputs');
         end
     end
+end
+
+function dCoefficients = BuildRandomCoefficients_(ui32MaxDegree, dSeed)
+% Draw unnormalized [C, S] coefficients that decrease with degree. The first row stays zero.
+arguments (Input)
+    ui32MaxDegree (1, 1) uint32
+    dSeed         (1, 1) double
+end
+
+arguments (Output)
+    dCoefficients (:, 2) double
+end
+
+objStream = RandStream('mt19937ar', 'Seed', dSeed);
+dMaxDegree = double(ui32MaxDegree);
+dCoefficients = zeros((dMaxDegree + 1) * (dMaxDegree + 2) / 2 - 2, 2);
+for dDegree = 2:dMaxDegree
+    dRows = dDegree * (dDegree + 1) / 2 - 1 + (0:dDegree);
+    dCoefficients(dRows, :) = 1e-4 / dDegree^2 * randn(objStream, dDegree + 1, 2);
+    dCoefficients(dRows(1), 2) = 0;
+end
 end

@@ -1,15 +1,24 @@
 classdef testDefineShapeModel < matlab.unittest.TestCase
-    % Registered-body tests read the shape assets under the asset root
-    % ($SPECTRA_RT_RENDERING_DATA) and are filtered by assumption when an asset is absent.
+    %% DESCRIPTION
+    % Check DefineShapeModel: units of an explicit shape, missing shapes, gravity from the physical inputs of a
+    % custom shape, and size and gravity field of the registered shapes. The registered-shape cases read
+    % the shape assets under the asset root ($SPECTRA_RT_RENDERING_DATA) and are filtered by assumption when
+    % an asset is absent.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Move the DefineShapeModel cases here; load each
+    %                                              registered shape once.
+    % -------------------------------------------------------------------------------------------------------------
 
     properties (TestParameter)
         % Published mean radii and their 1-sigma uncertainties, in km; Eros from its mean
-        % diameter of 16.84 +- 0.06 km. Eros has a DSK shape, the others an OBJ shape.
+        % diameter of 16.84 +- 0.06 km. Eros has a DSK shape, the others an OBJ shape. The last value is the
+        % degree of the published gravity field, capped at the requested degree 4.
         strIrregularBody = struct( ...
-            'Phobos', struct('charName', "Phobos", 'dMeanRadius_km', 11.08, 'dSigma_km', 0.04), ...
-            'Deimos', struct('charName', "Deimos", 'dMeanRadius_km', 6.2, 'dSigma_km', 0.18), ...
-            'Enceladus', struct('charName', "Enceladus", 'dMeanRadius_km', 252.1, 'dSigma_km', 0.2), ...
-            'Eros', struct('charName', "Eros", 'dMeanRadius_km', 8.42, 'dSigma_km', 0.03));
+            'Phobos', struct('charName', "Phobos", 'dMeanRadius_km', 11.08, 'dSigma_km', 0.04, 'dDegree', 4), ...
+            'Deimos', struct('charName', "Deimos", 'dMeanRadius_km', 6.2, 'dSigma_km', 0.18, 'dDegree', 4), ...
+            'Enceladus', struct('charName', "Enceladus", 'dMeanRadius_km', 252.1, 'dSigma_km', 0.2, 'dDegree', 3), ...
+            'Eros', struct('charName', "Eros", 'dMeanRadius_km', 8.42, 'dSigma_km', 0.03, 'dDegree', 4));
 
         % IAU equatorial and polar radii, in km.
         strEllipsoidBody = struct( ...
@@ -18,184 +27,140 @@ classdef testDefineShapeModel < matlab.unittest.TestCase
     end
 
     methods (Test)
-        function testUsesRegistryReferenceDefaults(testCase)
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charOriginalPath = path;
-            objPathCleanup = onCleanup(@() path(charOriginalPath));
-            charFakeCspicePath = fullfile(string(fixture.Folder), "fake_cspice");
-            testDefineShapeModel.writeFakeCspiceBodvrd_(charFakeCspicePath);
-            addpath(charFakeCspicePath, "-begin");
-
-            cellScenarioNames = {"Apophis", "ApophisElongated", "Itokawa", "Bennu", "Moon", "Mars", "Ceres"};
-
-            for idxScenario = 1:numel(cellScenarioNames)
-                charScenarioName = cellScenarioNames{idxScenario};
-                [objShapeModel, strBpyPaths, strMetadata] = DefineShapeModel(charScenarioName, "", string(fixture.Folder), ...
-                    bLoadShapeModel=false, ...
-                    bInitSphericalHarmonicsGravityData=false);
-                strScenarioSpec = CScenarioRegistry.GetScenarioSpec(charScenarioName, charLengthUnits="m");
-
-                testCase.verifyEqual(objShapeModel.dObjectReferenceSize, ...
-                    strScenarioSpec.dShapeReferenceSize, RelTol=1e-14);
-                testCase.verifyEqual(objShapeModel.dTargetShapeMatrix_OF, ...
-                    strScenarioSpec.dTargetShapeMatrix_OF, RelTol=1e-14);
-
-                if strlength(strScenarioSpec.charDefaultBlenderRelativePath) > 0
-                    charExpectedBlenderPath = fullfile(string(fixture.Folder), strScenarioSpec.charDefaultBlenderRelativePath);
-                    testCase.verifyEqual(string(strBpyPaths.charBlenderModelPath), charExpectedBlenderPath);
-                    testCase.verifyEqual(string(strMetadata.charBlenderModelPath), charExpectedBlenderPath);
-                end
+        function testExplicitShapeIsReadInItsUnits(testCase)
+            % The file units are those of the call, also for Phobos, whose registered shape is in km. The Moon
+            % has no registered shape. The keep fraction reaches the mesh reduction.
+            charObjPath = WriteBox_(testCase, [2, 3, 4]);
+            cellCases = {"Moon", "km", "m", 1e3; "Phobos", "m", "km", 1e-3; "FromShape", "km", "m", 1e3};
+            for dCase = 1:height(cellCases)
+                [charName, charFileUnits, charOutputUnits, dScale] = cellCases{dCase, :};
+                [objShapeModel, ~, strMetadata] = DefineShapeModel(charName, "", "", ...
+                    charOutputLengthUnits=charOutputUnits, charShapeModelInputUnits=charFileUnits, ...
+                    charShapeModelObjPath=charObjPath, bInitSphericalHarmonicsGravityData=false);
+                testCase.verifyEqual(max(objShapeModel.dVerticesPos, [], 2), dScale * [1; 1.5; 2], 'RelTol', 1e-14);
+                testCase.verifyEqual(string(strMetadata.charShapeModelInputUnits), charFileUnits);
+                testCase.verifyEqual(string(strMetadata.charShapeModelObjPath), charObjPath);
+                testCase.verifyEqual(string(strMetadata.charCanonicalTargetName), charName);
             end
+            objReduced = DefineShapeModel("FromShape", "", "", charShapeModelObjPath=charObjPath, ...
+                charShapeModelInputUnits="m", dMeshSimplifyFactor=0.5, bInitSphericalHarmonicsGravityData=false);
+            testCase.verifyLessThan(size(objReduced.ui32triangVertexPtr, 2), 12);
+        end
+
+        function testBodyWithoutShapeFile(testCase)
+            % The Moon and the Earth have no registered shape, and an empty asset root has no Arrokoth shape.
+            % The error of a registered shape gives the command that fetches it. Metadata need no shape: the
+            % reference size is the mean radius, 1737.4 km and 6371 km, or the size of the call.
+            for charName = ["Moon", "Earth"]
+                testCase.verifyError(@() DefineShapeModel(charName, "", "", ...
+                    bInitSphericalHarmonicsGravityData=false), 'DefineShapeModel:NoShapeSource');
+            end
+            for cellBody = {"Moon", "Earth"; 1737.4e3, 6371e3}
+                objShapeModel = DefineShapeModel(cellBody{1}, "", "", bLoadShapeModel=false, ...
+                    charOutputLengthUnits="m");
+                testCase.verifyFalse(objShapeModel.hasData());
+                testCase.verifyEqual(objShapeModel.dObjectReferenceSize, cellBody{2}, 'RelTol', 1e-3);
+            end
+            objShapeModel = DefineShapeModel("Moon", "", "", bLoadShapeModel=false, charOutputLengthUnits="m", ...
+                dObjectReferenceSizeInKm=0.5);
+            testCase.verifyEqual(objShapeModel.dObjectReferenceSize, 500);
+
+            objFolder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            try
+                DefineShapeModel("Arrokoth", "", "", charAssetRootPath=string(objFolder.Folder));
+                testCase.verifyFail('The missing shape was not reported.');
+            catch objError
+                testCase.verifyEqual(objError.identifier, 'DefineShapeModel:MissingShapeAsset');
+                testCase.verifySubstring(objError.message, 'mu69_fr2kf_hipoly.obj');
+                testCase.verifySubstring(objError.message, 'python3 tools/data/fetch_scenario_assets.py');
+                testCase.verifySubstring(objError.message, '--scenario Arrokoth');
+                testCase.verifySubstring(objError.message, '--asset-id pds_new_horizons_arrokoth_obj');
+            end
+        end
+
+        function testGravityOfCustomShapeFromMass(testCase)
+            % A box of 2 x 3 x 4 m and 48 t has the density 2000 kg/m^3. A gravity field needs a mass, a
+            % density or a gravitational parameter, and these must agree with the volume.
+            charObjPath = WriteBox_(testCase, [2, 3, 4]);
+            [objShapeModel, ~, strMetadata] = DefineShapeModel("FromShape", "", "", ...
+                charOutputLengthUnits="km", charShapeModelInputUnits="m", charShapeModelObjPath=charObjPath, ...
+                dMass_kg=48e3, ui32SphericalHarmonicsGravityMaxDegree=uint32(2), ...
+                ui32SphericalHarmonicsGravityMaxFitIterations=uint32(1));
+            strPhysical = strMetadata.strPhysicalMetadata;
+            testCase.verifyEqual(strPhysical.dVolume_m3, 24, 'RelTol', 1e-12);
+            testCase.verifyEqual(strPhysical.dDensity_kgm3, 2000, 'RelTol', 1e-12);
+            testCase.verifyEqual(strPhysical.dGravParam_m3mps2, 6.67430e-11 * 48e3, 'RelTol', 1e-12);
+            strGravity = objShapeModel.getSphericalHarmonicsGravityData();
+            testCase.verifyEqual(strGravity.dGravParam, 6.67430e-20 * 48e3, 'RelTol', 1e-12);
+            testCase.verifyEqual(strGravity.ui32MaxDegree, uint32(2));
+
+            testCase.verifyError(@() DefineShapeModel("FromShape", "", "", charShapeModelObjPath=charObjPath, ...
+                bInitSphericalHarmonicsGravityData=true, charSphericalHarmonicsGravityMode="auto"), ...
+                'DefineShapeModel:MissingPhysicalInputs');
+            testCase.verifyError(@() DefineShapeModel("FromShape", "", "", charShapeModelObjPath=charObjPath, ...
+                dMass_kg=10, dDensity_kgm3=1, dVolume_m3=1), ...
+                'BuildShapeModelPhysicalMetadata:InconsistentPhysicalInputs');
         end
 
         function testRegisteredBodyMatchesPublishedMeanRadius(testCase, strIrregularBody)
             % The volume-equivalent radius of the registered mesh lies within the published 1-sigma
-            % uncertainty of the body's mean radius.
-            objBundle = testDefineShapeModel.assumeRegisteredShape_(testCase, strIrregularBody.charName);
-
-            [objShapeModel, ~, strMetadata] = DefineShapeModel(strIrregularBody.charName, "", "", ...
-                charOutputLengthUnits="km", ...
-                bInitSphericalHarmonicsGravityData=false);
-
-            testCase.verifyTrue(objShapeModel.hasData());
-            testCase.verifyEqual(string(strMetadata.charShapeModelObjPath), string(objBundle.charShapePath));
-            testCase.verifyEqual(string(strMetadata.charShapeModelInputUnits), "km");
-            testDefineShapeModel.verifyFaceIndicesAddressVertices_(testCase, objShapeModel);
-            testCase.verifyEqual(testDefineShapeModel.computeVolumeEquivalentRadius_(objShapeModel), ...
-                strIrregularBody.dMeanRadius_km, AbsTol=strIrregularBody.dSigma_km);
-        end
-
-        function testDimorphosLoadsItsProceduralShape(testCase)
-            % The default Dimorphos shape is the procedural model of the binary-system delivery, not
-            % the DART shape, so only the load route is checked here, not a published radius.
-            objBundle = testDefineShapeModel.assumeRegisteredShape_(testCase, "Dimorphos");
-
-            [objShapeModel, ~, strMetadata] = DefineShapeModel("Dimorphos", "", "", ...
-                charOutputLengthUnits="km", ...
-                bInitSphericalHarmonicsGravityData=false);
-
-            testCase.verifyTrue(objShapeModel.hasData());
-            testCase.verifyEqual(string(strMetadata.charShapeModelObjPath), string(objBundle.charShapePath));
-            testCase.verifyEqual(string(strMetadata.charShapeModelInputUnits), "km");
-            testDefineShapeModel.verifyFaceIndicesAddressVertices_(testCase, objShapeModel);
-        end
-
-        function testRegisteredEllipsoidMatchesIauAxes(testCase, strEllipsoidBody)
-            % Every vertex of the registered ellipsoid grid lies on the IAU ellipsoid.
-            testDefineShapeModel.assumeRegisteredShape_(testCase, strEllipsoidBody.charName);
-
-            objShapeModel = DefineShapeModel(strEllipsoidBody.charName, "", "", ...
-                charOutputLengthUnits="km", ...
-                bInitSphericalHarmonicsGravityData=false);
-
-            testDefineShapeModel.verifyFaceIndicesAddressVertices_(testCase, objShapeModel);
-            dQuadraticForm = sum((objShapeModel.dVerticesPos ./ strEllipsoidBody.dAxes_km.').^2, 1);
-            testCase.verifyEqual(dQuadraticForm, ones(size(dQuadraticForm)), AbsTol=1e-9);
-        end
-
-        function testRegisteredShapeScalesToMetres(testCase)
-            % The metre output is the kilometre output times 1000, with the same faces.
-            testDefineShapeModel.assumeRegisteredShape_(testCase, "Phobos");
-
-            objShapeKm = DefineShapeModel("Phobos", "", "", ...
-                charOutputLengthUnits="km", ...
-                bInitSphericalHarmonicsGravityData=false);
-            objShapeM = DefineShapeModel("Phobos", "", "", ...
-                charOutputLengthUnits="m", ...
-                bInitSphericalHarmonicsGravityData=false);
-
-            testCase.verifyEqual(objShapeM.ui32triangVertexPtr, objShapeKm.ui32triangVertexPtr);
-            testCase.verifyEqual(objShapeM.dVerticesPos, 1000.0 * objShapeKm.dVerticesPos);
-            testCase.verifyEqual(objShapeM.dObjectReferenceSize, 1000.0 * objShapeKm.dObjectReferenceSize, ...
-                RelTol=1e-14);
-        end
-
-        function testRegisteredShapeUsesRegistrySphericalHarmonics(testCase)
-            % Registry mode attaches the registry coefficients and gravitational parameter.
-            testDefineShapeModel.assumeRegisteredShape_(testCase, "Phobos");
-            strScenarioSpec = CScenarioRegistry.GetScenarioSpec("Phobos", charLengthUnits="km");
-
-            objShapeModel = DefineShapeModel("Phobos", "", "", ...
-                charOutputLengthUnits="km", ...
-                bInitSphericalHarmonicsGravityData=true, ...
-                charSphericalHarmonicsGravityMode="registry", ...
-                ui32SphericalHarmonicsGravityMaxDegree=uint32(4));
-            strSHgravityData = objShapeModel.getSphericalHarmonicsGravityData();
-
-            testCase.verifyTrue(strSHgravityData.bRegistryBacked);
-            testCase.verifyEqual(strSHgravityData.ui32MaxDegree, uint32(4));
-            testCase.verifyEqual(strSHgravityData.dGravParam, strScenarioSpec.dGravParam, RelTol=1e-12);
-        end
-
-        function testAutoModeCapsDegreeAtRegisteredField(testCase)
-            % Enceladus has a measured degree-3 field (Park et al. 2024); auto mode with the
-            % default degree 4 attaches it at degree 3 instead of no field.
-            testDefineShapeModel.assumeRegisteredShape_(testCase, "Enceladus");
-
-            objShapeModel = DefineShapeModel("Enceladus", "", "", ...
+            % uncertainty of the body's mean radius. The registered field is attached up to its own degree.
+            assumeRegisteredShape_(testCase, strIrregularBody.charName);
+            objShapeModel = DefineShapeModel(strIrregularBody.charName, "", "", ...
                 charOutputLengthUnits="km", ...
                 bInitSphericalHarmonicsGravityData=true, ...
                 charSphericalHarmonicsGravityMode="auto", ...
                 ui32SphericalHarmonicsGravityMaxDegree=uint32(4));
-            strSHgravityData = objShapeModel.getSphericalHarmonicsGravityData();
+            dVolume = ComputeMeshModelVolumeAndCoM( ...
+                uint32(objShapeModel.ui32triangVertexPtr.'), objShapeModel.dVerticesPos.');
+            testCase.verifyEqual((3 * dVolume / (4 * pi))^(1/3), ...
+                strIrregularBody.dMeanRadius_km, 'AbsTol', strIrregularBody.dSigma_km);
+            strGravity = objShapeModel.getSphericalHarmonicsGravityData();
+            testCase.verifyTrue(strGravity.bRegistryBacked);
+            testCase.verifyEqual(strGravity.ui32MaxDegree, uint32(strIrregularBody.dDegree));
+        end
 
-            testCase.verifyTrue(strSHgravityData.bRegistryBacked);
-            testCase.verifyEqual(strSHgravityData.ui32MaxDegree, uint32(3));
+        function testRegisteredEllipsoidMatchesIauAxes(testCase, strEllipsoidBody)
+            % Every vertex of the registered ellipsoid grid lies on the IAU ellipsoid, and the faces enclose
+            % its volume.
+            assumeRegisteredShape_(testCase, strEllipsoidBody.charName);
+            objShapeModel = DefineShapeModel(strEllipsoidBody.charName, "", "", ...
+                charOutputLengthUnits="km", ...
+                bInitSphericalHarmonicsGravityData=false);
+            dQuadraticForm = sum((objShapeModel.dVerticesPos ./ strEllipsoidBody.dAxes_km.').^2, 1);
+            testCase.verifyEqual(dQuadraticForm, ones(size(dQuadraticForm)), 'AbsTol', 1e-9);
+            dVolume = ComputeMeshModelVolumeAndCoM( ...
+                uint32(objShapeModel.ui32triangVertexPtr.'), objShapeModel.dVerticesPos.');
+            testCase.verifyEqual(dVolume, 4/3 * pi * prod(strEllipsoidBody.dAxes_km), 'RelTol', 5e-3);
         end
     end
+end
 
-    methods (Static, Access = private)
-        function objBundle = assumeRegisteredShape_(testCase, charBodyName)
-            % Filter the test when a payload of the default load (shape, material, maps) is not
-            % under the asset root, or when a DSK shape has no MICE.
-            objBundle = ResolveTargetAssetBundle(charBodyName, bRequireFiles=false);
-            testCase.assumeTrue(isfile(objBundle.charShapePath), ...
-                sprintf("Shape asset of %s is not under the asset root: %s", ...
-                charBodyName, objBundle.charShapePath));
-            try
-                ResolveTargetAssetBundle(charBodyName, bRequireFiles=true);
-            catch objError
-                testCase.assumeFalse(strcmp(objError.identifier, ...
-                    "ResolveTargetAssetBundle:MissingAssetFile"), objError.message);
-                rethrow(objError);
-            end
-            if strcmpi(objBundle.charShapeFormat, "dsk")
-                testCase.assumeFalse(isempty(which("cspice_furnsh")), ...
-                    "DSK shapes need NAIF MICE on the MATLAB path.");
-                charKernelPath = char(objBundle.charShapePath);
-                testCase.addTeardown(@() cspice_unload(charKernelPath));
-            end
-        end
+function assumeRegisteredShape_(testCase, charBodyName)
+%% DESCRIPTION
+% Filter the test when a file of the default load (shape, material, maps) is not under the asset root, or
+% when a DSK shape has no MICE. A DSK is unloaded after the test.
+% -------------------------------------------------------------------------------------------------------------
+try
+    objBundle = ResolveTargetAssetBundle(charBodyName, bRequireFiles=true);
+catch objError
+    testCase.assumeFalse(strcmp(objError.identifier, "ResolveTargetAssetBundle:MissingAssetFile"), objError.message);
+    rethrow(objError);
+end
+if strcmpi(objBundle.charShapeFormat, "dsk")
+    testCase.assumeNotEmpty(which("cspice_furnsh"), "DSK shapes need NAIF MICE on the MATLAB path.");
+    charKernelPath = char(objBundle.charShapePath);
+    testCase.addTeardown(@() cspice_unload(charKernelPath));
+end
+end
 
-        function verifyFaceIndicesAddressVertices_(testCase, objShapeModel)
-            ui32Faces = objShapeModel.ui32triangVertexPtr;
-            testCase.verifyGreaterThan(size(ui32Faces, 2), 0);
-            testCase.verifyGreaterThanOrEqual(min(ui32Faces, [], "all"), uint32(1));
-            testCase.verifyLessThanOrEqual(max(ui32Faces, [], "all"), ...
-                uint32(size(objShapeModel.dVerticesPos, 2)));
-        end
-
-        function dRadius = computeVolumeEquivalentRadius_(objShapeModel)
-            % Sum the signed tetrahedra from the origin over all faces (divergence theorem).
-            dVertices = objShapeModel.dVerticesPos;
-            ui32Faces = double(objShapeModel.ui32triangVertexPtr);
-            dFirst = dVertices(:, ui32Faces(1, :));
-            dSecond = dVertices(:, ui32Faces(2, :));
-            dThird = dVertices(:, ui32Faces(3, :));
-            dVolume = abs(sum(dot(dFirst, cross(dSecond, dThird, 1), 1))) / 6.0;
-            dRadius = (3.0 * dVolume / (4.0 * pi))^(1.0 / 3.0);
-        end
-
-        function writeFakeCspiceBodvrd_(charFolder)
-            mkdir(charFolder);
-            fileId = fopen(fullfile(string(charFolder), "cspice_bodvrd.m"), "w");
-            assert(fileId ~= -1, "testDefineShapeModel:FileOpenFailed", ...
-                "Failed to create fake cspice_bodvrd.m");
-            objCleanup = onCleanup(@() fclose(fileId));
-            fprintf(fileId, "function dRadii = cspice_bodvrd(varargin)\n");
-            fprintf(fileId, "dRadii = [999.0; 999.0; 999.0];\n");
-            fprintf(fileId, "end\n");
-            clear objCleanup
-        end
-    end
+function charObjPath = WriteBox_(testCase, dSides)
+%% DESCRIPTION
+% Write a closed box around the origin with outward faces to an OBJ file in a temporary folder.
+% -------------------------------------------------------------------------------------------------------------
+[dX, dY, dZ] = ndgrid(0.5 * [-1, 1] * dSides(1), 0.5 * [-1, 1] * dSides(2), 0.5 * [-1, 1] * dSides(3));
+dVertices = [dX(:), dY(:), dZ(:)];
+objFolder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+charObjPath = fullfile(string(objFolder.Folder), "box.obj");
+writelines([compose("v %.17g %.17g %.17g", dVertices); compose("f %d %d %d", convhull(dVertices))], charObjPath);
 end

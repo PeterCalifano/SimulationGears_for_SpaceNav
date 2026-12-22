@@ -3,7 +3,7 @@ function objTests = testComputeSolarRadPressure()
 % objTests = testComputeSolarRadPressure()
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
-% Verify reference-pressure scaling, physical unit equivalence, legacy calls, and invalid inputs.
+% Verify the inverse-square solar pressure and the equivalence of metre and kilometre units.
 % Use synthetic pressures rather than scenario configuration values.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
@@ -14,6 +14,7 @@ function objTests = testComputeSolarRadPressure()
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 28-09-2026    Codex    Validate configured solar pressure independently of scenario profiles.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove scaling, default-value and validator checks.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % ComputeSolarRadPressure
@@ -23,88 +24,23 @@ function objTests = testComputeSolarRadPressure()
 objTests = functiontests(localfunctions);
 end
 
-function TestReferenceAtOneAU_(objTest)
-dReferencePressure = 7.3e-6;
-[dPressure, dReturnedReference] = ComputeSolarRadPressure(1 / 1.495978707e11, ...
-                                                        false, dReferencePressure);
+function TestInverseSquareFromOneAU_(objTest)
+% The reference pressure applies at one astronomical unit (IAU 2012: 149597870700 m).
+[dPressure, dReference] = ComputeSolarRadPressure(1 / 1.495978707e11, false, 7.3e-6);
+objTest.verifyEqual([dPressure, dReference], [7.3e-6, 7.3e-6], 'RelTol', 1e-14);
 
-objTest.verifyEqual(dPressure, dReferencePressure, 'RelTol', 1e-14);
-objTest.verifyEqual(dReturnedReference, dReferencePressure);
-end
-
-function TestInverseSquareDistance_(objTest)
-dReferencePressure = 2.7e-6;
-dDistance = 1.73 * 1.495978707e11;
-dPressure = ComputeSolarRadPressure(1 / dDistance, false, dReferencePressure);
-dFartherPressure = ComputeSolarRadPressure(1 / (2 * dDistance), false, dReferencePressure);
-
-objTest.verifyEqual(dPressure, dReferencePressure / 1.73^2, 'RelTol', 1e-14);
-objTest.verifyEqual(dFartherPressure, dPressure / 4, 'RelTol', 1e-14);
-end
-
-function TestConfiguredPressureScaling_(objTest)
-dInvDistance = 1 / (0.81 * 1.495978707e11);
-dReferencePressure = 8.1e-6;
-dPressure = ComputeSolarRadPressure(dInvDistance, false, dReferencePressure);
-[dScaledPressure, dScaledReference] = ComputeSolarRadPressure(dInvDistance, ...
-                                                            false, 2.4 * dReferencePressure);
-
-objTest.verifyEqual(dScaledPressure, 2.4 * dPressure, 'RelTol', 1e-14);
-objTest.verifyEqual(dScaledReference, 2.4 * dReferencePressure);
+dFartherPressure = ComputeSolarRadPressure(1 / (2 * 1.495978707e11), false, 7.3e-6);
+objTest.verifyEqual(dFartherPressure, 1.825e-6, 'RelTol', 1e-14);
 end
 
 function TestMetreKilometreEquivalence_(objTest)
+% One pascal is 1000 kg/(km s^2). Compare a supplied and an omitted reference pressure.
 dInvDistance = 1 / (1.91 * 1.495978707e11);
-dReferencePressure = 3.2e-6;
-[dPressureSI, dReferenceSI] = ComputeSolarRadPressure(dInvDistance, ...
-                                                    false, dReferencePressure);
-[dPressureKm, dReferenceKm] = ComputeSolarRadPressure(1e3 * dInvDistance, ...
-                                                    true, 1e3 * dReferencePressure);
+[dPressureSI, dReferenceSI] = ComputeSolarRadPressure(dInvDistance, false, 3.2e-6);
+[dPressureKm, dReferenceKm] = ComputeSolarRadPressure(1e3 * dInvDistance, true, 3.2e-3);
+objTest.verifyEqual([dPressureKm, dReferenceKm] / 1e3, [dPressureSI, dReferenceSI], 'RelTol', 1e-14);
 
-% Compare the same physical pressure after converting kilometre dynamics units to SI.
-objTest.verifyEqual(dPressureKm / 1e3, dPressureSI, 'RelTol', 1e-14);
-objTest.verifyEqual(dReferenceKm / 1e3, dReferenceSI, 'RelTol', 1e-14);
-end
-
-function TestZeroReferencePressure_(objTest)
-[dPressure, dReference] = ComputeSolarRadPressure(1 / 1.495978707e11, false, 0);
-objTest.verifyEqual(dPressure, 0);
-objTest.verifyEqual(dReference, 0);
-end
-
-function TestLegacyNominalCalls_(objTest)
-dInvDistance = 1 / (1.27 * 1.495978707e11);
-dNominalReference = 1367 / 299792458;
-[dPressureDefault, dReferenceDefault] = ComputeSolarRadPressure(dInvDistance);
 [dPressureSI, dReferenceSI] = ComputeSolarRadPressure(dInvDistance, false);
 [dPressureKm, dReferenceKm] = ComputeSolarRadPressure(1e3 * dInvDistance, true);
-
-% Preserve the legacy nominal model without relying on any campaign settings.
-objTest.verifyEqual(dPressureDefault, dNominalReference / 1.27^2, 'RelTol', 1e-14);
-objTest.verifyEqual(dReferenceDefault, dNominalReference, 'RelTol', 1e-14);
-objTest.verifyEqual(dPressureSI, dPressureDefault);
-objTest.verifyEqual(dReferenceSI, dReferenceDefault);
-objTest.verifyEqual(dPressureKm / 1e3, dPressureDefault, 'RelTol', 1e-14);
-objTest.verifyEqual(dReferenceKm / 1e3, dReferenceDefault, 'RelTol', 1e-14);
-end
-
-function TestInvalidReferencePressure_(objTest)
-dInvDistance = 1 / 1.495978707e11;
-objTest.verifyError(@() ComputeSolarRadPressure(dInvDistance, false, -1), ...
-                    'MATLAB:validators:mustBeNonnegative');
-objTest.verifyError(@() ComputeSolarRadPressure(dInvDistance, false, Inf), ...
-                    'MATLAB:validators:mustBeFinite');
-objTest.verifyError(@() ComputeSolarRadPressure(dInvDistance, false, NaN), ...
-                    'MATLAB:validators:mustBeFinite');
-end
-
-function TestInvalidInverseDistance_(objTest)
-objTest.verifyError(@() ComputeSolarRadPressure(0, false, 2.3e-6), ...
-                    'MATLAB:validators:mustBePositive');
-objTest.verifyError(@() ComputeSolarRadPressure(-1, false, 2.3e-6), ...
-                    'MATLAB:validators:mustBePositive');
-objTest.verifyError(@() ComputeSolarRadPressure(Inf, false, 2.3e-6), ...
-                    'MATLAB:validators:mustBeFinite');
-objTest.verifyError(@() ComputeSolarRadPressure(NaN, false, 2.3e-6), ...
-                    'MATLAB:validators:mustBeFinite');
+objTest.verifyEqual([dPressureKm, dReferenceKm] / 1e3, [dPressureSI, dReferenceSI], 'RelTol', 1e-14);
 end

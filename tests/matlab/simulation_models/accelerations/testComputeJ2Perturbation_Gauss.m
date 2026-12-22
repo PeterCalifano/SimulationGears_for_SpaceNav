@@ -1,96 +1,52 @@
 classdef testComputeJ2Perturbation_Gauss < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Unit tests for ComputeJ2Perturbation_Gauss (J2 perturbation acceleration in RSW frame).
-    % Includes dimensional checks, physical constraints, scaling laws, and randomized tests.
+    % Check the J2 acceleration in the RSW frame against the numerical gradient of the J2 potential.
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Correct the expected ratio of the radius scaling test.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Replace size, trend and bound checks by the
+    %                                                 gradient of the potential.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % ComputeJ2Perturbation_Gauss, ComputeFiniteDiffJacobian.
     % -------------------------------------------------------------------------------------------------------------
 
-    properties (Constant)
-        dMuEarth    = 398600.4418;   % [km^3/s^2]
-        dRadiusEarth = 6378.137;     % [km]
-        dJ2Earth    = 1.08263e-3;    % [-]
-    end
-
     methods (Test)
+        function testMatchesPotentialGradient(self)
+            % Cover an eccentric, an equatorial, a polar and a retrograde orbit.
+            dGravParam = 398600.4418;  % [km^3/s^2]
+            dBodyRadius = 6378.137;    % [km]
+            dJ2coeff = 1.08263e-3;
+            dOrbits = [7600, 0.1, 40, 60, 25; ...
+                       7000, 0.0, 0, 30, 45; ...
+                       7000, 0.02, 90, 30, 100; ...
+                       26000, 0.7, 116, 270, 200];  % [km, -, deg, deg, deg]
 
-        function testOutputDimension(testCase)
-            % Output must be a 3x1 column vector
-            dResult = ComputeJ2Perturbation_Gauss(7000, 0.01, deg2rad(45), deg2rad(30), ...
-                                           0, testCase.dRadiusEarth, testCase.dMuEarth, testCase.dJ2Earth);
-            testCase.verifySize(dResult, [3, 1]);
-        end
+            for ui32Orbit = uint32(1):uint32(size(dOrbits, 1))
+                dSma = dOrbits(ui32Orbit, 1);
+                dEcc = dOrbits(ui32Orbit, 2);
+                dAngles = deg2rad(dOrbits(ui32Orbit, 3:5));
+                dAccJ2_RSW = ComputeJ2Perturbation_Gauss(dSma, dEcc, dAngles(1), dAngles(2), ...
+                    dAngles(3), dBodyRadius, dGravParam, dJ2coeff);
 
-        function testZeroJ2GivesZeroAcceleration(testCase)
-            % With J2 = 0, the perturbation must vanish
-            dResult = ComputeJ2Perturbation_Gauss(7000, 0.01, deg2rad(45), deg2rad(30), ...
-                                           deg2rad(60), testCase.dRadiusEarth, testCase.dMuEarth, 0);
-            testCase.verifyEqual(dResult, zeros(3, 1), 'AbsTol', 1e-20, ...
-                'J2 = 0 must produce zero perturbation');
-        end
+                % Take the ascending node along X; the zonal field does not depend on it.
+                dArgLat = dAngles(2) + dAngles(3);
+                dRadius = dSma * (1.0 - dEcc^2) / (1.0 + dEcc * cos(dAngles(3)));
+                dDCM_INfromNode = [1, 0, 0; ...
+                                   0, cos(dAngles(1)), -sin(dAngles(1)); ...
+                                   0, sin(dAngles(1)), cos(dAngles(1))];
+                dDCM_INfromRSW = dDCM_INfromNode * [cos(dArgLat), -sin(dArgLat), 0; ...
+                                                   sin(dArgLat), cos(dArgLat), 0; ...
+                                                   0, 0, 1];
+                dPos_IN = dRadius * dDCM_INfromRSW(:, 1);
 
-        function testMagnitudeScalingWithRadius(testCase)
-            % The J2 acceleration falls as 1/r^4. At equal eccentricity and anomaly, twice the
-            % semi-major axis is twice the radius, so the acceleration is 16 times smaller.
-            dTrueAnom = deg2rad(30);
-            dIncl     = deg2rad(45);
-            dArgPeri  = deg2rad(60);
-            dEcc      = 0.01;
-
-            dSma1 = 7000;
-            dSma2 = 14000;
-
-            dAcc1 = ComputeJ2Perturbation_Gauss(dSma1, dEcc, dIncl, dArgPeri, dTrueAnom, ...
-                                          testCase.dRadiusEarth, testCase.dMuEarth, testCase.dJ2Earth);
-            dAcc2 = ComputeJ2Perturbation_Gauss(dSma2, dEcc, dIncl, dArgPeri, dTrueAnom, ...
-                                          testCase.dRadiusEarth, testCase.dMuEarth, testCase.dJ2Earth);
-
-            testCase.verifyEqual(norm(dAcc1) / norm(dAcc2), 16, 'RelTol', 1e-12, ...
-                'J2 magnitude must scale as 1/r^4');
-        end
-
-        function testEquatorialOrbitNoCrossTrack(testCase)
-            % At zero inclination, the cross-track (W) component must vanish
-            dResult = ComputeJ2Perturbation_Gauss(7000, 0.0, 0, deg2rad(30), deg2rad(45), ...
-                                           testCase.dRadiusEarth, testCase.dMuEarth, testCase.dJ2Earth);
-            testCase.verifyEqual(dResult(3), 0, 'AbsTol', 1e-20, ...
-                'Cross-track J2 perturbation must be zero for equatorial orbit');
-        end
-
-        function testPolarOrbitMaxCrossTrack(testCase)
-            % At i=90 deg, cross-track W is proportional to sin(2*i)*sin(u) = 0 since sin(180)=0
-            % Actually sin(2*90) = sin(180) = 0, so W vanishes for polar orbit too
-            dResult = ComputeJ2Perturbation_Gauss(7000, 0.0, pi/2, deg2rad(30), deg2rad(45), ...
-                                           testCase.dRadiusEarth, testCase.dMuEarth, testCase.dJ2Earth);
-            testCase.verifyEqual(dResult(3), 0, 'AbsTol', 1e-20, ...
-                'Cross-track J2 perturbation must vanish at polar inclination (sin(2*pi/2)=0)');
-        end
-
-        function testRandomStatesPhysicalBounds(testCase)
-            % Randomized: J2 perturbation magnitude must be much smaller than central gravity
-            rng('default');
-            for idT = 1:20
-                dSma      = 6800 + 30000 * rand();
-                dEcc      = 0.3 * rand();
-                dIncl     = pi * rand();
-                dArgPeri  = 2*pi * rand();
-                dTrueAnom = 2*pi * rand();
-
-                dAccJ2 = ComputeJ2Perturbation_Gauss(dSma, dEcc, dIncl, dArgPeri, dTrueAnom, ...
-                                               testCase.dRadiusEarth, testCase.dMuEarth, testCase.dJ2Earth);
-
-                % Central gravity magnitude at this orbit
-                dSemiLatRect = dSma * (1 - dEcc^2);
-                dRadius = dSemiLatRect / (1 + dEcc * cos(dTrueAnom));
-                dCentralAcc = testCase.dMuEarth / dRadius^2;
-
-                % J2 perturbation should be orders of magnitude smaller than central gravity
-                dRatio = norm(dAccJ2) / dCentralAcc;
-                testCase.verifyLessThan(dRatio, 0.01, ...
-                    sprintf('J2/central ratio too large at trial %d: %.4e', idT, dRatio));
+                % Differentiate U = -mu J2 R^2 (3 z^2/r^2 - 1) / (2 r^3).
+                fcnPotential = @(dPos) -0.5 * dGravParam * dJ2coeff * dBodyRadius^2 / norm(dPos)^3 * ...
+                    (3.0 * (dPos(3) / norm(dPos))^2 - 1.0);
+                dGradient_IN = ComputeFiniteDiffJacobian(fcnPotential, dPos_IN, 1e-5 * dRadius).';
+                self.verifyEqual(dAccJ2_RSW, dDCM_INfromRSW.' * dGradient_IN, ...
+                    'AbsTol', 1e-7 * norm(dGradient_IN), sprintf('Orbit %u differs.', ui32Orbit));
             end
         end
-
     end
 end

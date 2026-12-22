@@ -4,6 +4,7 @@ function tests = testDatasetConversionFromSimStates
 %% CHANGELOG
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Call the intermediate representation with its current
 %                                                 interface and remove the search for other checkouts.
+%                                                 Merge testReferenceImagesDatasetRates.
 % -------------------------------------------------------------------------------------------------------------
 tests = functiontests(localfunctions);
 end
@@ -27,7 +28,7 @@ verifyEqual(testCase, numel(arrSimStates), numel(data.dTimestamps));
 verifyMissionDatasetMatches(testCase, objDatasetRoundtrip, objDataset, 1e-9);
 end
 
-function testIntermediateRepresentationToMissionDesign(testCase)
+function testIntermediateRepresentationGivesBothDatasets(testCase)
 [objDataset, data] = buildReferenceDataset();
 
 [arrSimStates, dManStartOut, dManDeltaVOut, dManTimegridsOut] = SReferenceMissionDesign.toSimulationStates(objDataset);
@@ -53,30 +54,6 @@ objIntermediate = SDatasetFromSimStateIntermediateRepr( ...
 objDatasetFromIntermediate = SReferenceMissionDesign.FromSimStatesIntermediateRepr(objIntermediate);
 
 verifyMissionDatasetMatches(testCase, objDatasetFromIntermediate, objDataset, 1e-9);
-end
-
-function testIntermediateRepresentationToImagesDataset(testCase)
-[objDataset, data] = buildReferenceDataset();
-
-[arrSimStates, dManStartOut, dManDeltaVOut, dManTimegridsOut] = SReferenceMissionDesign.toSimulationStates(objDataset);
-
-assumeTrue(testCase, exist('cameraIntrinsics', 'class') == 8, 'cameraIntrinsics not available.');
-objCamera = buildCamera();
-bImageAcquisitionMask = logical([1, 0, 1]);
-
-objIntermediate = SDatasetFromSimStateIntermediateRepr( ...
-    uint32(numel(arrSimStates)), ...
-    arrSimStates, ...
-    objCamera, ...
-    char(string(objDataset.enumWorldFrame)), ...
-    objDataset.charLengthUnits, ...
-    bImageAcquisitionMask, ...
-    dManTimegridsOut, ...
-    dManStartOut, ...
-    dManDeltaVOut, ...
-    data.dEarthPosition_W, ...
-    objDataset.cellAdditionalBodiesTags, ...
-    objDataset.cellAdditionalTargetFrames);
 
 objImagesDataset = SReferenceImagesDataset.FromSimStatesIntermediateRepr(objIntermediate);
 
@@ -93,6 +70,24 @@ verifyEqual(testCase, objImagesDataset.dManoeuvresDeltaV_SC, objDataset.dManoeuv
 verifyEqual(testCase, objImagesDataset.objCamera.FocalLength, objCamera.FocalLength, 'AbsTol', 1e-12);
 verifyEqual(testCase, objImagesDataset.objCamera.PrincipalPoint, objCamera.PrincipalPoint, 'AbsTol', 1e-12);
 verifyEqual(testCase, objImagesDataset.bImageAcquisitionMask, bImageAcquisitionMask);
+end
+
+function testImagesDatasetKeepsSourceRates(testCase)
+% The attitude is constant, so a rate derived from the attitude samples would be zero. The rates of the source
+% are kept, also when they are zero or absent.
+for cellRates = {[], zeros(3, 3), [0.1, 0.2, 0.3; -0.4, 0.0, 0.4; 0.0, 0.6, 0.7]}
+    objMission = SReferenceMissionDesign(EnumFrameName.IN, [0.0, 15.0, 40.0], ...
+        reshape(1.0:18.0, 6, 3), repmat(eye(3), 1, 1, 3), zeros(3, 3), ...
+        repmat([1.5e11; 0.0; 0.0], 1, 3), zeros(3, 3), dTargetAngVel_IN=cellRates{1});
+    objMission.charLengthUnits = 'm';
+    objImages = SReferenceImagesDataset.FromSReferenceMissionDesign(objMission);
+    verifyEqual(testCase, objImages.dTargetAngVel_IN, objMission.dTargetAngVel_IN);
+    verifyEqual(testCase, objImages.dTimestamps, objMission.dTimestamps);
+    verifyEqual(testCase, objImages.dStateSC_W, objMission.dStateSC_W);
+    verifyEqual(testCase, objImages.dDCM_TBfromW, objMission.dDCM_TBfromW);
+    verifyEqual(testCase, objImages.dSunPosition_W, objMission.dSunPosition_W);
+    verifyEqual(testCase, objImages.charLengthUnits, objMission.charLengthUnits);
+end
 end
 
 function [objDataset, data] = buildReferenceDataset()

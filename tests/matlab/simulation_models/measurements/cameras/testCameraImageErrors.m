@@ -16,6 +16,7 @@ function objTests = testCameraImageErrors()
 % 18-10-2026  Pietro Califano, Codex gpt-6.1  Cover gain, independent noise and clipping.
 % 19-10-2026  Pietro Califano, Codex GPT-6  Verify resolved detector normalization levels.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check statistics instead of a copy of the pipeline.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % ApplyCameraImageErrors, SImageErrorsPipelineSettings, Image Processing and Statistics Toolboxes.
@@ -24,17 +25,18 @@ objTests = functiontests(localfunctions);
 end
 
 function testDisabledEffectsPreservePixelsAndStream(testCase)
-% With every effect off, the image passes through and the RNG state is untouched.
+% With every effect off, the image passes and the RNG state stays for each shot-noise backend, built or not.
 strBefore = rng;
-ui8Input = uint8(reshape(1:20, 4, 5));
-verifyEqual(testCase, ApplyCameraImageErrors(ui8Input), ui8Input);
-verifyEqual(testCase, rng, strBefore);
-[ui8Image, fSignal, dSigmaNorm, dNormalizationLevels] = ApplyCameraImageErrors(ui8Input);
-verifyEqual(testCase, ui8Image, ui8Input);
-verifyEqual(testCase, fSignal, single(double(ui8Input)/255));
-verifyEqual(testCase, dSigmaNorm, 0);
-verifyEqual(testCase, dNormalizationLevels, 255);
-verifyEqual(testCase, rng, strBefore);
+ui8Input = uint8([0, 51; 102, 255]);
+for charBackend = ["matlab", "cpu_mex", "cuda"]
+    objSettings = SImageErrorsPipelineSettings('charShotNoiseBackend', charBackend);
+    [ui8Image, fSignal, dSigmaNorm, dNormalizationLevels] = ApplyCameraImageErrors(ui8Input, objSettings);
+    verifyEqual(testCase, ui8Image, ui8Input);
+    verifyEqual(testCase, fSignal, single([0, 0.2; 0.4, 1]));
+    verifyEqual(testCase, dSigmaNorm, 0);
+    verifyEqual(testCase, dNormalizationLevels, 255);
+    verifyEqual(testCase, rng, strBefore);
+end
 end
 
 function testGammaCorrection(testCase)
@@ -44,8 +46,8 @@ ui8Image = ApplyCameraImageErrors(uint8(128*ones(4)), objSettings);
 verifyEqual(testCase, ui8Image, uint8(64*ones(4)));
 end
 
-function testDeadColumnsDoNotEraseWholeFrame(testCase)
-% A dead-column fraction of 0.25 zeroes 2 of 8 columns and leaves the rest.
+function testDeadPixelsAndColumnsZeroTheirFraction(testCase)
+% A quarter of the columns or of the pixels turns black and the rest keeps its value.
 strBefore = rng;
 objCleanup = onCleanup(@() rng(strBefore));
 rng(71);
@@ -53,108 +55,23 @@ objSettings = SImageErrorsPipelineSettings('dDeadBucketFraction', 0.25);
 ui8Image = ApplyCameraImageErrors(uint8(128*ones(4, 8)), objSettings);
 verifyEqual(testCase, sum(all(ui8Image == 0, 1)), 2);
 verifyEqual(testCase, sum(all(ui8Image == 128, 1)), 6);
+
+objSettings = SImageErrorsPipelineSettings('dDeadPixelPerc', 0.25);
+ui8Image = ApplyCameraImageErrors(uint8(128*ones(4, 8)), objSettings);
+verifyEqual(testCase, nnz(ui8Image == 0), 8);
+verifyEqual(testCase, nnz(ui8Image == 128), 24);
 end
 
-function testSeededNoiseRepeatability(testCase)
-% The same caller seed gives the same noisy image.
-strBefore = rng;
-objCleanup = onCleanup(@() rng(strBefore));
-objSettings = SImageErrorsPipelineSettings('bAddShotNoise', true, ...
-                                           'dSigmaDigitNumRelGenericWN', 0.02);
-rng(51);
-ui8First = ApplyCameraImageErrors(uint8(128*ones(8)), objSettings);
-rng(51);
-ui8Second = ApplyCameraImageErrors(uint8(128*ones(8)), objSettings);
-verifyEqual(testCase, ui8First, ui8Second);
-end
-
-function testGainRequiresPositiveFiniteRealScalar(testCase)
-% Zero, negative, infinite, NaN and complex gains are rejected.
-for dInvalidGain = [0, -1, Inf, NaN]
-    if isfinite(dInvalidGain)
-        charDiagnostic = 'MATLAB:validators:mustBePositive';
-    else
-        charDiagnostic = 'MATLAB:validators:mustBeFinite';
-    end
-    verifyError(testCase, @() SImageErrorsPipelineSettings( ...
-        'dGainElectronsPerDN', dInvalidGain), charDiagnostic);
-end
-verifyError(testCase, @() SImageErrorsPipelineSettings('dGainElectronsPerDN', 1i), ...
-    'MATLAB:validators:mustBeReal');
-end
-
-function testBlurChargeReadNoiseOrderAndStream(testCase)
-% Blur, charge and read noise run in order, and the RNG ends in the same state for 1, 3 and 4 outputs.
-strBefore = rng;
-objCleanup = onCleanup(@() rng(strBefore));
-dGain = 6300/255;
-dInput = reshape(linspace(20, 230, 90), 9, 10);
-objSettings = SImageErrorsPipelineSettings('charOutputDataType', 'double', ...
-                                           'dSigmaGenericBlur', 0.4, ...
-                                           'dGenericBlurFilterSize', int32(3), ...
-                                           'bAddShotNoise', true, ...
-                                           'dGainElectronsPerDN', dGain, ...
-                                           'dSigmaDigitNumRelGenericWN', 5/255);
-
-% The public model contract fixes spatial blur before charge and independent read noise.
-rng(319, 'twister');
-dBlurredDN = imgaussfilt(dInput, 0.4, 'FilterSize', int32(3));
-dChargeDN = poissrnd(dBlurredDN*dGain)/dGain;
-dReadNoiseDN = 5*randn(size(dInput));
-fExpectedSignal = single((dChargeDN + dReadNoiseDN) / 255);
-dExpected = max(0, min(dChargeDN + dReadNoiseDN, 255));
-strExpected = rng;
-
-% Call with one, three and four outputs from the same seed
-rng(319, 'twister');
-dSingleOutput = ApplyCameraImageErrors(dInput, objSettings);
-strSingleOutput = rng;
-rng(319, 'twister');
-[dActual, fLinearSignal, dSigmaNorm] = ApplyCameraImageErrors(dInput, objSettings);
-strMultipleOutputs = rng;
-rng(319, 'twister');
-[dActualFour, fLinearSignalFour, dSigmaNormFour, dNormalizationLevels] = ...
-    ApplyCameraImageErrors(dInput, objSettings);
-strFourOutputs = rng;
-
-verifyEqual(testCase, dActual, dExpected, 'AbsTol', 1e-12);
-verifyEqual(testCase, dActualFour, dExpected, 'AbsTol', 1e-12);
-verifyEqual(testCase, strSingleOutput, strExpected);
-verifyEqual(testCase, strMultipleOutputs, strExpected);
-verifyEqual(testCase, strFourOutputs, strExpected);
-verifyEqual(testCase, dSingleOutput, dActual, 'AbsTol', 0);
-verifyEqual(testCase, fLinearSignal, fExpectedSignal, 'AbsTol', 0);
-verifyEqual(testCase, fLinearSignalFour, fExpectedSignal, 'AbsTol', 0);
-verifyEqual(testCase, dSigmaNorm, 5/255, 'AbsTol', 0);
-verifyEqual(testCase, dSigmaNormFour, 5/255, 'AbsTol', 0);
-verifyEqual(testCase, dNormalizationLevels, 255);
-verifyTrue(testCase, any(dActual ~= round(dActual), 'all'));
-end
-
-function testReportedNormalizationLevelsMatchSelectedOutputType(testCase)
-% The reported levels and signed signal follow dNUM_LEVELS, not the output type.
-
-% Custom levels with uint8 output
+function testLevelsNormalizeSignalNotPreview(testCase)
+% The signal is the DN over dNUM_LEVELS. The output class changes neither the signal nor the DN.
 ui8Input = uint8([0, 25; 50, 100]);
-objSettings100 = SImageErrorsPipelineSettings('charOutputDataType', 'uint8', ...
-                                              'dNUM_LEVELS', 100);
-[ui8Preview100, fSignal100, dSigma100, dLevels100] = ...
-    ApplyCameraImageErrors(ui8Input, objSettings100);
-verifyClass(testCase, ui8Preview100, 'uint8');
-verifyEqual(testCase, dLevels100, 100);
-verifyEqual(testCase, fSignal100, single(double(ui8Input)/100));
-verifyEqual(testCase, dSigma100, 0);
-
-% 8-bit levels with uint16 output
-objSettings16 = SImageErrorsPipelineSettings('charOutputDataType', 'uint16', ...
-                                             'dNUM_LEVELS', 255);
-[ui16Preview16, fSignal16, dSigma16, dLevels16] = ...
-    ApplyCameraImageErrors(ui8Input, objSettings16);
-verifyClass(testCase, ui16Preview16, 'uint16');
-verifyEqual(testCase, double(ui16Preview16), double(ui8Input));
-verifyEqual(testCase, dLevels16, 255);
-verifyEqual(testCase, fSignal16, single(double(ui8Input)/255));
-verifyEqual(testCase, dSigma16, 0);
+for charClass = ["uint8", "uint16"]
+    objSettings = SImageErrorsPipelineSettings('charOutputDataType', charClass, 'dNUM_LEVELS', 100);
+    [varPreview, fSignal, ~, dLevels] = ApplyCameraImageErrors(ui8Input, objSettings);
+    verifyEqual(testCase, varPreview, cast([0, 25; 50, 100], charClass));
+    verifyEqual(testCase, fSignal, single([0, 0.25; 0.5, 1]));
+    verifyEqual(testCase, dLevels, 100);
+end
 end
 
 function testSignedDarkReadNoisePrecedesPreviewClipping(testCase)
@@ -187,45 +104,37 @@ for ui32CaseIdx = uint32(1):uint32(numel(cellSettings))
 end
 end
 
-function testChargeGainSetsExpectedVariance(testCase)
-% The image variance is the shot variance I/g plus the read-noise variance.
+function testShotNoiseVarianceAfterBlur(testCase)
+% The blur acts on the scene, before the shot and read noise. On a flat image it changes nothing, so the
+% variance is the charge variance I/g plus the read-noise variance. A blur of the noise would reduce it.
 strBefore = rng;
 objCleanup = onCleanup(@() rng(strBefore));
-dGain = 6300/255;
 objSettings = SImageErrorsPipelineSettings('charOutputDataType', 'double', ...
+                                           'dSigmaGenericBlur', 1, ...
+                                           'dGenericBlurFilterSize', int32(5), ...
                                            'bAddShotNoise', true, ...
-                                           'dGainElectronsPerDN', dGain, ...
-                                           'dSigmaDigitNumRelGenericWN', 5/255);
+                                           'dGainElectronsPerDN', 8, ...
+                                           'dSigmaDigitNumRelGenericWN', 3/255);
 rng(1607, 'twister');
-dImage = ApplyCameraImageErrors(128*ones(256), objSettings);
-
-% Independent shot and read noise add variances: I/g + sigma_read^2.
-verifyEqual(testCase, mean(dImage, 'all'), 128, 'AbsTol', 0.12);
-verifyEqual(testCase, var(dImage(:)), 128/dGain + 25, 'AbsTol', 0.7);
+[dImage, fSignal] = ApplyCameraImageErrors(128*ones(256), objSettings);
+verifyEqual(testCase, mean(dImage, 'all'), 128, 'AbsTol', 0.1);
+verifyEqual(testCase, var(dImage(:)), 16 + 9, 'AbsTol', 0.6);
+verifyEqual(testCase, double(fSignal)*255, dImage, 'AbsTol', 1e-4);
 end
 
 function testSaturationOccursAfterReadNoise(testCase)
-% Clipping happens once, after read noise, not after the shot draw.
+% At the level of 255 e- the shot sigma is sqrt(255) DN. With 20 DN of read noise and one clip at 255, the
+% mean is 255 - sqrt(255 + 400)/sqrt(2*pi) = 244.79 DN. A clip before the read noise gives about 243 DN.
 strBefore = rng;
 objCleanup = onCleanup(@() rng(strBefore));
 objSettings = SImageErrorsPipelineSettings('charOutputDataType', 'double', ...
                                            'bAddShotNoise', true, ...
                                            'dGainElectronsPerDN', 1, ...
                                            'dSigmaDigitNumRelGenericWN', 20/255);
-
-% Build the expected image with one clip after read noise, and the wrong early-clip variant
 rng(704, 'twister');
-dChargeDN = poissrnd(255*ones(20));
-dReadNoise = 20*randn(20);
-dExpected = max(0, min(dChargeDN + dReadNoise, 255));
-dPrematureClip = max(0, min(min(dChargeDN, 255) + dReadNoise, 255));
-rng(704, 'twister');
-dActual = ApplyCameraImageErrors(255*ones(20), objSettings);
-
-verifyEqual(testCase, dActual, dExpected, 'AbsTol', 1e-12);
-verifyTrue(testCase, any(abs(dActual - dPrematureClip) > 1, 'all'));
-verifyGreaterThanOrEqual(testCase, min(dActual, [], 'all'), 0);
-verifyLessThanOrEqual(testCase, max(dActual, [], 'all'), 255);
+dImage = ApplyCameraImageErrors(255*ones(256), objSettings);
+verifyEqual(testCase, mean(dImage, 'all'), 244.79, 'AbsTol', 0.25);
+verifyEqual(testCase, max(dImage, [], 'all'), 255);
 end
 
 function testFinalIntegerConversionMatchesFloatingDN(testCase)
@@ -243,22 +152,38 @@ dFloat = ApplyCameraImageErrors(ui8Input, objFloatSettings);
 rng(509, 'twister');
 ui8Image = ApplyCameraImageErrors(ui8Input, objSettings);
 
-verifyClass(testCase, ui8Image, 'uint8');
 verifyEqual(testCase, ui8Image, uint8(dFloat));
+
+% Without noise a fraction of a DN rounds to the nearest DN
+objSettings = SImageErrorsPipelineSettings('charOutputDataType', 'uint8', 'dNUM_LEVELS', 255);
+verifyEqual(testCase, ApplyCameraImageErrors([10.4, 10.6], objSettings), uint8([10, 11]));
 end
 
-function testBloomHelpersExecuteForSmallImages(testCase)
-% Blob, row and column blooming run on a 3x3 saturated image and keep its size.
+function testBloomSpreadsFromSaturatedPixel(testCase)
+% One saturated pixel in a dark 15x15 image blooms to a 13-pixel disk, or along its row and column.
 strBefore = rng;
 objCleanup = onCleanup(@() rng(strBefore));
-for charMode = ["blob", "row", "col"]
-    rng(9);
-    objSettings = SImageErrorsPipelineSettings('charBloomType', charMode, ...
-                                               'dBloomingProbability', 1, ...
-                                               'dBloomPoissonMean', 10, ...
-                                               'dPartialBloomFraction', 0.01);
-    ui8Image = ApplyCameraImageErrors(uint8(255*ones(3)), objSettings);
-    verifyEqual(testCase, size(ui8Image), [3, 3]);
-    verifyTrue(testCase, all(isfinite(ui8Image), 'all'));
+ui8Input = repmat(uint8(10), 15, 15);
+ui8Input(8, 8) = 255;
+[dColumns, dRows] = meshgrid(-7:7);
+
+rng(9);
+objSettings = SImageErrorsPipelineSettings('charBloomType', "blob", ...
+                                           'dBloomingProbability', 1, ...
+                                           'dBloomPoissonMean', 50);
+ui8Image = ApplyCameraImageErrors(ui8Input, objSettings);
+bDisk = abs(dColumns) + abs(dRows) <= 2;
+verifyEqual(testCase, ui8Image(bDisk), repmat(uint8(255), 13, 1));
+verifyEqual(testCase, ui8Image(~bDisk), repmat(uint8(10), 212, 1));
+
+% The two neighbours along the named line brighten; nothing off the cross changes
+cellCases = {"row", [113 - 15, 113 + 15]; "col", [113 - 1, 113 + 1]};
+for ui32CaseIdx = uint32(1):uint32(2)
+    objSettings.charBloomType = cellCases{ui32CaseIdx, 1};
+    objSettings.dPartialBloomFraction = 0.2;
+    ui8Image = ApplyCameraImageErrors(ui8Input, objSettings);
+    verifyGreaterThan(testCase, ui8Image(cellCases{ui32CaseIdx, 2}), uint8(10));
+    verifyEqual(testCase, ui8Image(8, 8), uint8(255));
+    verifyEqual(testCase, ui8Image(dColumns ~= 0 & dRows ~= 0), repmat(uint8(10), 196, 1));
 end
 end

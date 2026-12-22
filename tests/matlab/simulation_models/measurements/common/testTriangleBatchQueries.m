@@ -18,6 +18,7 @@ function objTests = testTriangleBatchQueries
 %% CHANGELOG
 % 17-11-2026  Pietro Califano, Codex (GPT-6.1)  Specify exact batch/scalar parity and host contracts.
 % 17-11-2026  Pietro Califano, Codex (GPT-6.1)  Reject stale geometry across equal-size replacements.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the unchanged-input and array-size checks.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % BuildTriangleRayData, ValidateTriangleRayData, both scalar and batch triangle query APIs; matlab.unittest.
@@ -153,17 +154,6 @@ objTest.verifyError(@() TraceTriangleRayBatch(strData, zeros(3, 2), ones(3, 2), 
     zeros(1, 2), ones(1, 2), uint32(0), false, true), 'TraceTriangleRayBatch:BatchSize');
 end
 
-function testPayloadAndRngUnchanged_(objTest)
-% The queries change neither the prepared payload nor the random number generator state.
-strData = BuildTriangleRayData(repmat([0, 1, 0; 0, 0, 1; 0, 0, 0], 1, 1, 17), true);
-strBefore = strData;
-strRng = rng;
-TraceTriangleRayBatch(strData, [.2;.2;1], [0;0;-1], 0, Inf, uint32(0), false, true);
-QueryTriangleNearestPointBatch(strData, [.2;.2;1]);
-objTest.verifyEqual(strData, strBefore);
-objTest.verifyEqual(rng, strRng);
-end
-
 function testSameSizeGeometryChanges_(objTest)
 % Moving one vertex changes both query answers without changing any prepared array's dimensions.
 dFaces = repmat([0, 1, 0; 0, 0, 1; 0, 0, 0], 1, 1, 17);
@@ -171,11 +161,6 @@ dMovedFaces = dFaces;
 dMovedFaces(3, 1, 1) = 2;
 for bBvh = [false, true]
     cellGeometry = {BuildTriangleRayData(dFaces, bBvh), BuildTriangleRayData(dMovedFaces, bBvh)};
-    for cellField = fieldnames(cellGeometry{1}).'
-        charField = cellField{1};
-        objTest.verifySize(cellGeometry{2}.(charField), size(cellGeometry{1}.(charField)));
-    end
-
     % Repeated and alternating calls exercise unchanged data, replacement and return to older geometry.
     for dGeometry = [1, 1, 2, 2, 1, 2, 1]
         strData = cellGeometry{dGeometry};

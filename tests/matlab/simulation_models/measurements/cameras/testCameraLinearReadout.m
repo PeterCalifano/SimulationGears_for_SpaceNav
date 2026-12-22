@@ -15,6 +15,7 @@ function objTests = testCameraLinearReadout()
 % 19-10-2026  Pietro Califano, Codex GPT-6  Verify signed camera readout behavior.
 % 19-10-2026  Pietro Califano, Codex GPT-6  Cover detector scale resolution.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass; typed loop counters.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the level and label cases.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % RenderCameraFrame, CCameraBlenderRendererFixture, ApplyCameraImageErrors.
@@ -22,30 +23,13 @@ function objTests = testCameraLinearReadout()
 objTests = functiontests(localfunctions);
 end
 
-function testCleanAcquisitionReturnsNormalizedSingleSignal(objTestCase)
-% Default settings return the raw render and its single-precision signal over 255 DN.
-objRequest = BuildRequest_(SImageErrorsPipelineSettings());
-objRenderer = CCameraBlenderRendererFixture();
-
-[dImage, strDiagnostics, dRawImage, ~, fSignal] = RenderCameraFrame(objRequest, objRenderer);
-
-verifyEqual(objTestCase, objRenderer.ui32RenderCount, uint32(1));
-verifyEqual(objTestCase, dRawImage, dImage);
-verifyClass(objTestCase, fSignal, 'single');
-verifyEqual(objTestCase, fSignal, single(dRawImage/255));
-verifyTrue(objTestCase, strDiagnostics.bHasLinearDetectorImage);
-verifyEqual(objTestCase, strDiagnostics.dReadNoiseSigmaNorm, 0);
-verifyEqual(objTestCase, strDiagnostics.dDetectorNormalizationLevels, 255);
-verifyFalse(objTestCase, isfield(strDiagnostics, 'fLinearDetectorImage'));
-end
-
 function testNoisyReadoutUsesSameRenderAndNoiseDraw(objTestCase)
-% The rendered noisy image and signal match one ApplyCameraImageErrors call on the same seed.
+% The noisy image, signal, noise sigma and levels match one ApplyCameraImageErrors call on the raw render.
 strBefore = rng;
 objCleanup = onCleanup(@() rng(strBefore));
 objSettings = SImageErrorsPipelineSettings('charOutputDataType', 'double', ...
-    'bAddShotNoise', true, 'dGainElectronsPerDN', 32, ...
-    'dSigmaDigitNumRelGenericWN', 3.5/255);
+    'dNUM_LEVELS', 200, 'bAddShotNoise', true, 'dGainElectronsPerDN', 32, ...
+    'dSigmaDigitNumRelGenericWN', 3.5/200);
 objRequest = BuildRequest_(objSettings);
 objRenderer = CCameraBlenderRendererFixture();
 
@@ -54,16 +38,17 @@ rng(1409, 'twister');
 strRenderRNG = rng;
 
 rng(1409, 'twister');
-[dExpected, fExpectedSignal, dExpectedSigma] = ApplyCameraImageErrors(dRawImage, objSettings);
+[dExpected, fExpectedSignal] = ApplyCameraImageErrors(dRawImage, objSettings);
 strExpectedRNG = rng;
 
 verifyEqual(objTestCase, objRenderer.ui32RenderCount, uint32(1));
-verifyEqual(objTestCase, dImage, dExpected, 'AbsTol', 0);
-verifyEqual(objTestCase, fSignal, fExpectedSignal, 'AbsTol', 0);
+verifyEqual(objTestCase, dRawImage, 128*ones(4, 5));
+verifyEqual(objTestCase, dImage, dExpected);
+verifyEqual(objTestCase, fSignal, fExpectedSignal);
 verifyEqual(objTestCase, strRenderRNG, strExpectedRNG);
 verifyTrue(objTestCase, strDiagnostics.bHasLinearDetectorImage);
-verifyEqual(objTestCase, strDiagnostics.dReadNoiseSigmaNorm, dExpectedSigma, 'AbsTol', 0);
-verifyEqual(objTestCase, strDiagnostics.dDetectorNormalizationLevels, 255);
+verifyEqual(objTestCase, strDiagnostics.dReadNoiseSigmaNorm, 3.5/200);
+verifyEqual(objTestCase, strDiagnostics.dDetectorNormalizationLevels, 200);
 end
 
 function testAutomaticCleanReadoutUsesIntegerAndFloatScales(objTestCase)
@@ -71,7 +56,6 @@ function testAutomaticCleanReadoutUsesIntegerAndFloatScales(objTestCase)
 strBefore = rng;
 objCleanup = onCleanup(@() rng(strBefore));
 objSettings = SImageErrorsPipelineSettings('dNUM_LEVELS', 0);
-verifyTrue(objTestCase, objSettings.bDefaultConstructed);
 
 rng(8761, 'twister');
 strExpectedRng = rng;
@@ -80,6 +64,7 @@ cellRenderedImages = {uint8(128*ones(4, 5)), ...
 cellExpectedRawImages = {uint8(128*ones(4, 5)), ...
     uint16(128*ones(4, 5)), single(127.5*ones(4, 5))};
 dExpectedLevels = [255, 65535, 255];
+dExpectedSignals = [128/255, 128/65535, 0.5];
 
 % Automatic clean scaling uses integer storage range, or the renderer's fixed 8-bit float DN.
 for ui32CaseIdx = uint32(1):uint32(numel(cellRenderedImages))
@@ -93,7 +78,7 @@ for ui32CaseIdx = uint32(1):uint32(numel(cellRenderedImages))
     verifyEqual(objTestCase, varImage, varRawImage);
     verifyEqual(objTestCase, strDiagnostics.dDetectorNormalizationLevels, ...
         dExpectedLevels(ui32CaseIdx));
-    verifyEqual(objTestCase, fSignal, single(double(varRawImage)./dExpectedLevels(ui32CaseIdx)));
+    verifyEqual(objTestCase, fSignal, single(dExpectedSignals(ui32CaseIdx)*ones(4, 5)));
     verifyEqual(objTestCase, strDiagnostics.dReadNoiseSigmaNorm, 0);
     verifyTrue(objTestCase, strDiagnostics.bHasLinearDetectorImage);
     verifyEqual(objTestCase, objRenderer.ui32RenderCount, uint32(1));
@@ -101,57 +86,33 @@ for ui32CaseIdx = uint32(1):uint32(numel(cellRenderedImages))
 end
 end
 
-function testCustomLevelsAreReportedByRenderDiagnostics(objTestCase)
-% Explicit levels and read noise appear in the render diagnostics.
-objSettings = SImageErrorsPipelineSettings('dNUM_LEVELS', 100, ...
-    'dSigmaDigitNumRelGenericWN', 3.5/100);
-objRequest = BuildRequest_(objSettings);
-objRenderer = CCameraBlenderRendererFixture();
-
-[~, strDiagnostics, ~, ~, fSignal] = RenderCameraFrame(objRequest, objRenderer);
-
-verifyTrue(objTestCase, strDiagnostics.bHasLinearDetectorImage);
-verifyEqual(objTestCase, strDiagnostics.dDetectorNormalizationLevels, 100);
-verifyEqual(objTestCase, strDiagnostics.dReadNoiseSigmaNorm, 3.5/100);
-verifyEqual(objTestCase, objRenderer.ui32RenderCount, uint32(1));
-verifySize(objTestCase, fSignal, [4, 5]);
-end
-
 function testExampleReturnsTheDocumentedSignal(objTestCase)
-% RunCameraFrameExample returns the 4-by-5 image and the signal its header documents.
+% RunCameraFrameExample renders once and returns the image with its signal over 255 DN.
 objRenderer = CCameraRendererFixture();
 
 [ui8Image, strDiagnostics, fSignal] = RunCameraFrameExample(objRenderer);
 
 verifyEqual(objTestCase, objRenderer.ui32RenderCount, uint32(1));
-verifyEqual(objTestCase, size(ui8Image), [4, 5]);
+verifyEqual(objTestCase, ui8Image, repmat(uint8(128), 4, 5));
+verifyEqual(objTestCase, fSignal, single(128/255*ones(4, 5)));
 verifyTrue(objTestCase, strDiagnostics.bHasLinearDetectorImage);
-verifyEqual(objTestCase, strDiagnostics.dDetectorNormalizationLevels, 255);
-verifyEqual(objTestCase, fSignal, single(double(ui8Image)/255));
 end
 
-function testFourthOutputRemainsSurfaceLabels(objTestCase)
-% Requesting the fifth output does not move the labels out of the fourth.
+function testLabelsComeFromTheSameRender(objTestCase)
+% The labels of the fourth output belong to the one render of the frame. A Blender provider has no labels.
 strLabelsExpected = struct('status', uint32(3*ones(4, 5)));
 objRequest = BuildRequest_(SImageErrorsPipelineSettings());
+objRenderer = CCameraRendererFixture();
+objRenderer.strSurfaceLabels = strLabelsExpected;
 
-objFourOutputRenderer = CCameraRendererFixture();
-objFourOutputRenderer.strSurfaceLabels = strLabelsExpected;
-[ui8FourOutput, ~, ~, strFourOutputLabels] = RenderCameraFrame( ...
-    objRequest, objFourOutputRenderer, 'bCaptureSurfaceLabels', true);
+[~, ~, ~, strLabels, fSignal] = RenderCameraFrame(objRequest, objRenderer, 'bCaptureSurfaceLabels', true);
 
-objFiveOutputRenderer = CCameraRendererFixture();
-objFiveOutputRenderer.strSurfaceLabels = strLabelsExpected;
-[ui8FiveOutput, ~, ~, strFiveOutputLabels, fSignal] = RenderCameraFrame( ...
-    objRequest, objFiveOutputRenderer, 'bCaptureSurfaceLabels', true);
-
-verifyEqual(objTestCase, ui8FourOutput, ui8FiveOutput);
-verifyEqual(objTestCase, strFourOutputLabels, strLabelsExpected);
-verifyEqual(objTestCase, strFiveOutputLabels, strLabelsExpected);
-verifyClass(objTestCase, fSignal, 'single');
-verifyEqual(objTestCase, objFourOutputRenderer.ui32RenderCount, uint32(1));
-verifyEqual(objTestCase, objFiveOutputRenderer.ui32RenderCount, uint32(1));
-verifyEqual(objTestCase, objFiveOutputRenderer.strCaptureInfo.frame_id, '2');
+verifyEqual(objTestCase, strLabels, strLabelsExpected);
+verifyEqual(objTestCase, fSignal, single(128/255*ones(4, 5)));
+verifyEqual(objTestCase, objRenderer.ui32RenderCount, uint32(1));
+verifyEqual(objTestCase, objRenderer.strCaptureInfo.frame_id, '2');
+verifyError(objTestCase, @() RenderCameraFrame(objRequest, CCameraBlenderRendererFixture(), ...
+    'bCaptureSurfaceLabels', true), 'RenderCameraFrame:SurfaceLabelsUnavailable');
 end
 
 function testDownstreamEffectsMarkLinearSignalUnavailable(objTestCase)

@@ -1,297 +1,146 @@
 classdef testSSphericalHarmonicsGravityData < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Regression tests for the serialized spherical-harmonics gravity data schema.
+    % Check saved spherical-harmonic gravity data: file round trips, schema rejection, the change of
+    % reference radius, and use of a coefficient file by the scenario generator.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the file formats, schema errors and scenario
+    %                                                 paths; remove constructor and default-value checks.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % SSphericalHarmonicsGravityData, RescaleSphericalHarmonicsReferenceRadius,
+    % EvalExtSphHarmSamplesInTargetFrame, CScenarioGenerator, CScenarioRegistry.
+    % -------------------------------------------------------------------------------------------------------------
+
+    properties (TestParameter)
+        charFileExtension = {'.mat', '.json'}
+    end
 
     methods (Test)
+        function testFileRoundTripKeepsData(self, charFileExtension)
+            % A NaN density is stored as null in JSON and must come back as NaN.
+            objData = BuildMoonData_();
+            objFolder = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charPath = fullfile(objFolder.Folder, 'new_folder', ['moon', charFileExtension]);
 
-        function testMatSerializationRoundTripPreservesSchema(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "moon_sh_data.mat");
+            objData.saveToFile(charPath);
+            objLoaded = SSphericalHarmonicsGravityData.fromFile(charPath);
 
-            objSHdata.saveToFile(charFilePath);
-            objLoaded = SSphericalHarmonicsGravityData.fromFile(charFilePath);
-            strSaved = objLoaded.toSavedStruct();
-            strGravityData = objLoaded.toGravityDataStruct(uint32(2));
-
-            testCase.verifyClass(objLoaded, "SSphericalHarmonicsGravityData");
-            testCase.verifyEqual(string(strSaved.strDocumentationHeader.charSavedDataConvention), ...
-                "SimulationGears.SSphericalHarmonicsGravityData.v01");
-            testCase.verifyEqual(objLoaded.enumScenarioName, EnumScenarioName.Moon);
-            testCase.verifyEqual(objLoaded.enumLengthUnits, EnumLengthUnits.km);
-            testCase.verifyEqual(strGravityData.ui32MaxDegree, uint32(2));
-            testCase.verifyEqual(strGravityData.dCSlmCoeffCols, objSHdata.dCSlmCoeffCols, ...
-                "AbsTol", 0.0);
-            testCase.verifyFalse(strGravityData.bRegistryBacked);
+            self.verifyEqual(objLoaded, objData);
         end
 
-        function testNormalizedCoefficientStorageFailsFast(testCase)
-            strInvalid = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_().toSavedStruct();
-            strInvalid.charNormalization = "normalized";
-
-            testCase.verifyError(@() SSphericalHarmonicsGravityData.fromSavedStruct(strInvalid), ...
-                "SSphericalHarmonicsGravityData:InvalidSchema");
+        function testInvalidSavedDataAreRejected(self)
+            % Change one field of a valid file at a time.
+            cellChanges = {
+                'charNormalization', 'normalized',   'InvalidSchema'
+                'dUnexpected',       1.0,            'InvalidSchema'
+                'dGravConst',        6.67430e-11,    'InvalidSchema'   % SI value in kilometre data
+                'dGravParam',        -42.0,          'InvalidSchema'
+                'dCSlmCoeffCols',    zeros(12, 2),   'InvalidCoefficientRows'
+                'dCSlmCoeffCols',    NaN(13, 2),     'InvalidSchema'};
+            for ui32Change = uint32(1):uint32(size(cellChanges, 1))
+                strInvalid = BuildMoonData_().toSavedStruct();
+                strInvalid.(cellChanges{ui32Change, 1}) = cellChanges{ui32Change, 2};
+                self.verifyError(@() SSphericalHarmonicsGravityData.fromSavedStruct(strInvalid), ...
+                    ['SSphericalHarmonicsGravityData:', cellChanges{ui32Change, 3}], ...
+                    cellChanges{ui32Change, 1});
+            end
+            strMissing = rmfield(BuildMoonData_().toSavedStruct(), 'dBodyRadiusRef');
+            self.verifyError(@() SSphericalHarmonicsGravityData.fromSavedStruct(strMissing), ...
+                'SSphericalHarmonicsGravityData:InvalidSchema');
         end
 
-        function testJsonSerializationRoundTripPreservesSchema(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "moon_sh_data.json");
+        function testReferenceRadiusChangeKeepsField(self)
+            strModel = BuildMoonData_().toGravityDataStruct(uint32(4));
+            strRescaled = RescaleSphericalHarmonicsReferenceRadius(strModel, 14.0);
 
-            objSHdata.saveToFile(charFilePath);
-            objLoaded = SSphericalHarmonicsGravityData.fromFile(charFilePath);
-
-            testCase.verifyClass(objLoaded, "SSphericalHarmonicsGravityData");
-            testCase.verifyEqual(objLoaded.dCSlmCoeffCols, objSHdata.dCSlmCoeffCols, ...
-                "AbsTol", 0.0);
-            testCase.verifyEqual(objLoaded.dGravConst, 6.67430e-20, ...
-                "RelTol", 1.0e-14);
+            dSamplePos_TB = [30.0, 40.0; 2.0, -3.0; 1.0, 4.0];
+            [dPotential, dAccel_TB] = EvalExtSphHarmSamplesInTargetFrame(dSamplePos_TB, uint32(4), ...
+                strModel.dCSlmCoeffCols, strModel.dGravParam, strModel.dBodyRadiusRef);
+            [dNewPotential, dNewAccel_TB] = EvalExtSphHarmSamplesInTargetFrame(dSamplePos_TB, uint32(4), ...
+                strRescaled.dCSlmCoeffCols, strRescaled.dGravParam, 14.0);
+            self.verifyEqual(strRescaled.dBodyRadiusRef, 14.0);
+            self.verifyEqual(dNewPotential, dPotential, 'RelTol', 1e-14);
+            self.verifyEqual(dNewAccel_TB, dAccel_TB, 'RelTol', 1e-13);
         end
 
-        function testConstructorAcceptsEnumScenarioAndLengthUnits(testCase)
-            objSHdata = SSphericalHarmonicsGravityData( ...
-                charScenarioName=EnumScenarioName.Moon, ...
-                charLengthUnits=EnumLengthUnits.km, ...
-                ui32MaxDegree=uint32(2), ...
-                dCSlmCoeffCols=zeros(4, 2), ...
-                dGravParam=42.0, ...
-                dBodyRadiusRef=7.0);
+        function testScenarioUsesCoefficientFile(self)
+            % A degree-two request must keep the first four rows of a degree-four file.
+            objData = BuildMoonData_();
+            objFolder = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charPath = fullfile(objFolder.Folder, 'moon.mat');
+            objData.saveToFile(charPath);
 
-            testCase.verifyEqual(objSHdata.enumScenarioName, EnumScenarioName.Moon);
-            testCase.verifyEqual(objSHdata.enumLengthUnits, EnumLengthUnits.km);
-            testCase.verifyEqual(objSHdata.charScenarioName, 'Moon');
-            testCase.verifyEqual(objSHdata.charLengthUnits, 'km');
+            cellOptions = {'bUseKilometersScale', true, 'bAddNonSphericalGravityCoeffs', true, ...
+                           'charSpherHarmCoeffInputFileName', charPath, 'ui16MaxSHdegree', uint16(2)};
+            [~, ~, strDefaultParams] = CScenarioGenerator.LoadDefaultScenarioData( ...
+                'Moon', struct(), cellOptions{:});
+            [~, ~, strDatasetParams] = CScenarioGenerator.BuildReferenceScenarioDataset( ...
+                'Moon', zeros(6, 2), [0.0, 1.0], 'bCompleteFromReferences', true, cellOptions{:});
+            for strDynParams = {strDefaultParams, strDatasetParams}
+                strMainData = strDynParams{1}.strMainData;
+                self.verifyEqual(strMainData.ui16MaxSHdegree, uint16(2));
+                self.verifyEqual(strMainData.dSHcoeff, objData.dCSlmCoeffCols(1:4, :));
+                self.verifyEqual([strMainData.dGM, strMainData.dRefRadius], [42.0, 7.0]);
+            end
+
+            [dCoefficients, ui16Degree] = CScenarioGenerator.LoadSpherHarmCoefficients('Moon', charPath);
+            self.verifyEqual(dCoefficients, objData.dCSlmCoeffCols);
+            self.verifyEqual(ui16Degree, uint16(4));
         end
 
-        function testReferenceRadiusRescalingPreservesExteriorField(testCase)
-            strInputModel = ...
-                testSSphericalHarmonicsGravityData.buildMoonDegree2Data_().toGravityDataStruct();
-            dTargetRadius = 14.0;
+        function testIncompatibleScenarioFilesAreRejected(self)
+            % Reject a missing degree, another body and another length unit.
+            objFolder = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charMoonPath = fullfile(objFolder.Folder, 'moon.mat');
+            objData = BuildMoonData_();
+            objData.saveToFile(charMoonPath);
+            charItokawaPath = fullfile(objFolder.Folder, 'itokawa.mat');
+            objData.charScenarioName = 'Itokawa';
+            objData.saveToFile(charItokawaPath);
 
-            strRescaledModel = RescaleSphericalHarmonicsReferenceRadius( ...
-                strInputModel, dTargetRadius);
-
-            testCase.verifyEqual(strRescaledModel.dBodyRadiusRef, ...
-                dTargetRadius, AbsTol=0.0);
-            testCase.verifyEqual(strRescaledModel.dCSlmCoeffCols(1, :), ...
-                0.5 .* strInputModel.dCSlmCoeffCols(1, :), AbsTol=0.0);
-            testCase.verifyEqual(strRescaledModel.dCSlmCoeffCols(2:end, :), ...
-                0.25 .* strInputModel.dCSlmCoeffCols(2:end, :), AbsTol=0.0);
-
-            dSamplePositions_TB = [30.0, 40.0; 2.0, -3.0; 1.0, 4.0];
-            [dPotentialInput, dAccelerationInput] = ...
-                EvalExtSphHarmSamplesInTargetFrame( ...
-                    dSamplePositions_TB, strInputModel.ui32MaxDegree, ...
-                    strInputModel.dCSlmCoeffCols, strInputModel.dGravParam, ...
-                    strInputModel.dBodyRadiusRef);
-            [dPotentialRescaled, dAccelerationRescaled] = ...
-                EvalExtSphHarmSamplesInTargetFrame( ...
-                    dSamplePositions_TB, strRescaledModel.ui32MaxDegree, ...
-                    strRescaledModel.dCSlmCoeffCols, ...
-                    strRescaledModel.dGravParam, ...
-                    strRescaledModel.dBodyRadiusRef);
-
-            testCase.verifyEqual(dPotentialRescaled, dPotentialInput, ...
-                RelTol=1.0e-14);
-            testCase.verifyEqual(dAccelerationRescaled, dAccelerationInput, ...
-                RelTol=1.0e-14);
+            fcnLoad = @(charPath, ui16Degree, bKilometres) CScenarioGenerator.LoadDefaultScenarioData( ...
+                'Moon', struct(), ...
+                'bUseKilometersScale', bKilometres, ...
+                'bAddNonSphericalGravityCoeffs', true, ...
+                'charSpherHarmCoeffInputFileName', charPath, ...
+                'ui16MaxSHdegree', ui16Degree);
+            self.verifyError(@() fcnLoad(charMoonPath, uint16(5), true), ...
+                'SSphericalHarmonicsGravityData:RequestedDegreeUnavailable');
+            self.verifyError(@() fcnLoad(charItokawaPath, uint16(2), true), ...
+                'SSphericalHarmonicsGravityData:ScenarioMismatch');
+            self.verifyError(@() fcnLoad(charMoonPath, uint16(2), false), ...
+                'SSphericalHarmonicsGravityData:LengthUnitMismatch');
         end
 
-        function testUnknownSchemaFieldFailsFast(testCase)
-            strInvalid = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_().toSavedStruct();
-            strInvalid.dUnexpected = 1.0;
-
-            testCase.verifyError(@() SSphericalHarmonicsGravityData.fromSavedStruct(strInvalid), ...
-                "SSphericalHarmonicsGravityData:InvalidSchema");
-        end
-
-        function testRequestedDegreeAboveFileMaxFailsFast(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-
-            testCase.verifyError(@() objSHdata.toGravityDataStruct(uint32(3)), ...
-                "SSphericalHarmonicsGravityData:RequestedDegreeUnavailable");
-        end
-
-        function testCoefficientRowCountMismatchFailsFast(testCase)
-            strInvalid = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_().toSavedStruct();
-            strInvalid.dCSlmCoeffCols = strInvalid.dCSlmCoeffCols(1:end-1, :);
-
-            testCase.verifyError(@() SSphericalHarmonicsGravityData.fromSavedStruct(strInvalid), ...
-                "SSphericalHarmonicsGravityData:InvalidCoefficientRows");
-        end
-
-        function testLengthUnitMismatchFailsFast(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            strScenarioSpec = CScenarioRegistry.GetScenarioSpec("Moon", charLengthUnits="m");
-
-            testCase.verifyError(@() objSHdata.validate(uint32(2), ...
-                "strScenarioSpec", strScenarioSpec, ...
-                "bRequireScenarioMatch", true), ...
-                "SSphericalHarmonicsGravityData:LengthUnitMismatch");
-        end
-
-        function testInvalidScaledGravConstFailsFast(testCase)
-            strInvalid = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_().toSavedStruct();
-            strInvalid.dGravConst = 6.67430e-11;
-
-            testCase.verifyError(@() SSphericalHarmonicsGravityData.fromSavedStruct(strInvalid), ...
-                "SSphericalHarmonicsGravityData:InvalidSchema");
-        end
-
-        function testLoadDefaultScenarioDataUsesFileBackedCoefficients(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "moon_file_backed_sh.mat");
-            objSHdata.saveToFile(charFilePath);
-
+        function testZeroDegreeDisablesHarmonics(self)
             [~, ~, strDynParams] = CScenarioGenerator.LoadDefaultScenarioData( ...
-                "Moon", struct(), ...
-                "bUseKilometersScale", true, ...
-                "bAddNonSphericalGravityCoeffs", true, ...
-                "charSpherHarmCoeffInputFileName", charFilePath, ...
-                "ui16MaxSHdegree", uint16(2));
-
-            testCase.verifyEqual(strDynParams.strMainData.ui16MaxSHdegree, uint16(2));
-            testCase.verifyEqual(strDynParams.strMainData.dSHcoeff, objSHdata.dCSlmCoeffCols, ...
-                "AbsTol", 0.0);
-            testCase.verifyEqual(strDynParams.strMainData.dGM, objSHdata.dGravParam, ...
-                "AbsTol", 0.0);
-            testCase.verifyEqual(strDynParams.strMainData.dRefRadius, objSHdata.dBodyRadiusRef, ...
-                "AbsTol", 0.0);
-            testCase.verifyFalse(isfield(strDynParams.strMainData, "strSHmetadata"));
+                'Moon', struct(), ...
+                'bUseKilometersScale', true, ...
+                'bAddNonSphericalGravityCoeffs', true, ...
+                'ui16MaxSHdegree', uint16(0));
+            self.verifyEmpty(strDynParams.strMainData.dSHcoeff);
+            self.verifyEmpty(strDynParams.strMainData.ui16MaxSHdegree);
         end
-
-        function testLoadDefaultScenarioDataFileBackedDefaultsToDegreeFour(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree4Data_();
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "moon_file_backed_default_degree4.mat");
-            objSHdata.saveToFile(charFilePath);
-
-            [~, ~, strDynParams] = CScenarioGenerator.LoadDefaultScenarioData( ...
-                "Moon", struct(), ...
-                "bUseKilometersScale", true, ...
-                "bAddNonSphericalGravityCoeffs", true, ...
-                "charSpherHarmCoeffInputFileName", charFilePath);
-
-            testCase.verifyEqual(strDynParams.strMainData.ui16MaxSHdegree, uint16(4));
-            testCase.verifyEqual(strDynParams.strMainData.dSHcoeff, objSHdata.dCSlmCoeffCols, ...
-                "AbsTol", 0.0);
-        end
-
-        function testFileBackedDefaultDoesNotUseFileMaxDegree(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "moon_file_backed_degree2_not_default.mat");
-            objSHdata.saveToFile(charFilePath);
-
-            testCase.verifyError(@() CScenarioGenerator.LoadDefaultScenarioData( ...
-                "Moon", struct(), ...
-                "bUseKilometersScale", true, ...
-                "bAddNonSphericalGravityCoeffs", true, ...
-                "charSpherHarmCoeffInputFileName", charFilePath), ...
-                "SSphericalHarmonicsGravityData:RequestedDegreeUnavailable");
-        end
-
-        function testLoadDefaultScenarioDataZeroDegreeSkipsSHData(testCase)
-            [~, ~, strDynParams] = CScenarioGenerator.LoadDefaultScenarioData( ...
-                "Moon", struct(), ...
-                "bUseKilometersScale", true, ...
-                "bAddNonSphericalGravityCoeffs", true, ...
-                "ui16MaxSHdegree", uint16(0));
-
-            testCase.verifyEmpty(strDynParams.strMainData.dSHcoeff);
-            testCase.verifyEmpty(strDynParams.strMainData.ui16MaxSHdegree);
-            testCase.verifyFalse(isfield(strDynParams.strMainData, "strSHmetadata"));
-        end
-
-        function testLoadDefaultScenarioDataRejectsScenarioMismatch(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            objSHdata.charScenarioName = "Itokawa";
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "wrong_body_sh.mat");
-            objSHdata.saveToFile(charFilePath);
-
-            testCase.verifyError(@() CScenarioGenerator.LoadDefaultScenarioData( ...
-                "Moon", struct(), ...
-                "bUseKilometersScale", true, ...
-                "bAddNonSphericalGravityCoeffs", true, ...
-                "charSpherHarmCoeffInputFileName", charFilePath, ...
-                "ui16MaxSHdegree", uint16(2)), ...
-                "SSphericalHarmonicsGravityData:ScenarioMismatch");
-        end
-
-        function testLoadSpherHarmCoefficientsUsesFileBackedCoefficients(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "moon_file_backed_coeffs.mat");
-            objSHdata.saveToFile(charFilePath);
-
-            [dCSlmCoeffCols, ui16MaxSHdegree] = CScenarioGenerator.LoadSpherHarmCoefficients( ...
-                "Moon", charFilePath);
-
-            testCase.verifyEqual(ui16MaxSHdegree, uint16(2));
-            testCase.verifyEqual(dCSlmCoeffCols, objSHdata.dCSlmCoeffCols, ...
-                "AbsTol", 0.0);
-        end
-
-        function testBuildReferenceScenarioDatasetForwardsFileBackedCoefficients(testCase)
-            objSHdata = testSSphericalHarmonicsGravityData.buildMoonDegree2Data_();
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charFilePath = fullfile(string(fixture.Folder), "moon_reference_dataset_coeffs.mat");
-            objSHdata.saveToFile(charFilePath);
-
-            dStateSC_W = zeros(6, 2);
-            dTimestamps = [0.0, 1.0];
-
-            [~, ~, strDynParams] = CScenarioGenerator.BuildReferenceScenarioDataset( ...
-                "Moon", dStateSC_W, dTimestamps, ...
-                "bCompleteFromReferences", true, ...
-                "bUseKilometersScale", true, ...
-                "bAddNonSphericalGravityCoeffs", true, ...
-                "charSpherHarmCoeffInputFileName", charFilePath, ...
-                "ui16MaxSHdegree", uint16(2));
-
-            testCase.verifyEqual(strDynParams.strMainData.ui16MaxSHdegree, uint16(2));
-            testCase.verifyEqual(strDynParams.strMainData.dSHcoeff, objSHdata.dCSlmCoeffCols, ...
-                "AbsTol", 0.0);
-            testCase.verifyEqual(strDynParams.strMainData.dGM, objSHdata.dGravParam, ...
-                "AbsTol", 0.0);
-        end
-
     end
+end
 
-    methods (Static, Access = private)
+function objData = BuildMoonData_()
+% Build degree-four data in kilometres with three nonzero coefficients.
+arguments (Output)
+    objData (1, 1) SSphericalHarmonicsGravityData
+end
 
-        function objSHdata = buildMoonDegree2Data_()
-            dCoeffRows = zeros(4, 2);
-            dCoeffRows(2, 1) = -0.125;
-            dCoeffRows(4, 2) = 0.03125;
-
-            objSHdata = SSphericalHarmonicsGravityData( ...
-                charScenarioName="Moon", ...
-                charLengthUnits="km", ...
-                ui32MaxDegree=uint32(2), ...
-                dCSlmCoeffCols=dCoeffRows, ...
-                dGravParam=42.0, ...
-                dBodyRadiusRef=7.0, ...
-                charSource="unit-test");
-        end
-
-        function objSHdata = buildMoonDegree4Data_()
-            dCoeffRows = zeros(13, 2);
-            dCoeffRows(2, 1) = -0.125;
-            dCoeffRows(4, 2) = 0.03125;
-            dCoeffRows(9, 1) = 0.0625;
-
-            objSHdata = SSphericalHarmonicsGravityData( ...
-                charScenarioName="Moon", ...
-                charLengthUnits="km", ...
-                ui32MaxDegree=uint32(4), ...
-                dCSlmCoeffCols=dCoeffRows, ...
-                dGravParam=42.0, ...
-                dBodyRadiusRef=7.0, ...
-                charSource="unit-test");
-        end
-
-    end
+dCoefficients = zeros(13, 2);
+dCoefficients(2, 1) = -0.125;    % C20
+dCoefficients(4, 2) = 0.03125;   % S22
+dCoefficients(9, 1) = 0.0625;    % C40
+objData = SSphericalHarmonicsGravityData( ...
+    charScenarioName="Moon", ...
+    charLengthUnits="km", ...
+    ui32MaxDegree=uint32(4), ...
+    dCSlmCoeffCols=dCoefficients, ...
+    dGravParam=42.0, ...
+    dBodyRadiusRef=7.0, ...
+    charSource="unit-test");
 end

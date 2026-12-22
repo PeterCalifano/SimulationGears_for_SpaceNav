@@ -1,91 +1,84 @@
 classdef testEvalRHS_GaussPlanetary < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Unit tests for EvalRHS_GaussPlanetary (Gauss planetary equations ODE system).
-    % Tests unperturbed case (type=0), dimensional consistency, and perturbation ordering.
-    % NOTE: Requires kep2car, ComputeJ2Perturbation_Gauss, ComputeAeroDrag_Gauss on the path.
+    % Check the Gauss planetary equations against Cartesian dynamics with J2 and drag.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Replace size and magnitude checks by a comparison with
+    %                                                 the Cartesian acceleration.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % EvalRHS_GaussPlanetary, ComputeAeroDrag_Gauss, ComputeFiniteDiffJacobian.
     % -------------------------------------------------------------------------------------------------------------
 
-    properties (Constant)
-        dMuEarth     = 398600.4418;   % [km^3/s^2]
-        dRadiusEarth = 6378.137;      % [km]
-        dJ2Earth     = 1.08263e-3;    % [-]
+    properties (TestParameter)
+        % Perturbation codes: 0 none, 1 J2, 2 J2 and drag, 3 drag.
+        ui8Perturbation = {uint8(0), uint8(1), uint8(2), uint8(3)}
     end
 
     methods (Test)
+        function testElementRatesMatchCartesianDynamics(self, ui8Perturbation)
+            % Map the element rates to a Cartesian rate with the derivative of the orbital state.
+            dGravParam = 398600.4418;  % [km^3/s^2]
+            dBodyRadius = 6378.137;    % [km]
+            dJ2coeff = 1.08263e-3;
+            dTime = 50.0;
+            dDragPoly = [1e-4; 0.01];  % Ballistic coefficient 0.015 m^2/kg at 50 s
+            dElements = [6900; 0.02; deg2rad([51.6; 40; 70; 130])];
+            dElementRate = EvalRHS_GaussPlanetary(dTime, dElements, dGravParam, dBodyRadius, ...
+                dJ2coeff, dDragPoly, ui8Perturbation);
+            dScale = [dElements(1); ones(5, 1)];
+            dStateJacobian = ComputeFiniteDiffJacobian( ...
+                @(dOffset) ElementsToState_(dElements + dScale .* dOffset, dGravParam), ...
+                zeros(6, 1), 1e-5) ./ dScale.';
+            dCartesianRate = dStateJacobian * dElementRate;
 
-        function testUnperturbedMeanAnomalyRate(testCase)
-            % With type=0 (unperturbed), the only non-zero rate should be true anomaly (mean motion)
-            dSma   = 7000;
-            dEcc   = 0.01;
-            dIncl  = deg2rad(45);
-            dRaan  = deg2rad(30);
-            dArgP  = deg2rad(60);
-            dTA    = deg2rad(0);
-
-            dKepState = [dSma; dEcc; dIncl; dRaan; dArgP; dTA];
-            dBcoeffPoly = 0; % Not used for type=0
-
-            dKepDot = EvalRHS_GaussPlanetary(0, dKepState, testCase.dMuEarth, testCase.dRadiusEarth, ...
-                                   testCase.dJ2Earth, dBcoeffPoly, uint8(0));
-
-            % For unperturbed, da/dt=de/dt=di/dt=dOmega/dt=domega/dt = 0
-            testCase.verifyEqual(dKepDot(1:5), zeros(5, 1), 'AbsTol', 1e-20, ...
-                'Unperturbed Gauss equations must give zero rates for a, e, i, RAAN, omega');
-
-            % True anomaly rate should be h/r^2 = n*a*b/r^2
-            dSemiLatRect = dSma * (1 - dEcc^2);
-            dRadius = dSemiLatRect / (1 + dEcc * cos(dTA));
-            dMeanMotion = sqrt(testCase.dMuEarth / dSma^3);
-            dSemiMinor = dSma * sqrt(1 - dEcc^2);
-            dAngMom = dMeanMotion * dSma * dSemiMinor;
-            dExpectedTArate = dAngMom / dRadius^2;
-
-            testCase.verifyEqual(dKepDot(6), dExpectedTArate, 'RelTol', 1e-10, ...
-                'True anomaly rate must match h/r^2 for unperturbed case');
-        end
-
-        function testOutputDimension(testCase)
-            dKepState = [7000; 0.01; deg2rad(45); deg2rad(30); deg2rad(60); 0];
-            dKepDot = EvalRHS_GaussPlanetary(0, dKepState, testCase.dMuEarth, testCase.dRadiusEarth, ...
-                                   testCase.dJ2Earth, 0, uint8(1));
-            testCase.verifySize(dKepDot, [6, 1]);
-        end
-
-        function testJ2PerturbationSmallerthanMeanMotion(testCase)
-            % J2 perturbation rates (type=1) should be much smaller than dTA/dt.
-            % Threshold is 0.1 (10%): J2 secular rates on da/dt and domega/dt can reach a
-            % few percent of dTA/dt for a LEO orbit, well below the Keplerian mean motion.
-            dKepState = [7000; 0.01; deg2rad(45); deg2rad(30); deg2rad(60); deg2rad(30)];
-
-            dKepDot = EvalRHS_GaussPlanetary(0, dKepState, testCase.dMuEarth, testCase.dRadiusEarth, ...
-                                   testCase.dJ2Earth, 0, uint8(1));
-
-            dTArate = abs(dKepDot(6));
-            for idElem = 1:5
-                testCase.verifyLessThan(abs(dKepDot(idElem)) / dTArate, 0.1, ...
-                    sprintf('Element %d rate should be << true anomaly rate', idElem));
+            dxState = ElementsToState_(dElements, dGravParam);
+            dPosition = dxState(1:3);
+            dRadius = norm(dPosition);
+            dJ2accel = zeros(3, 1);
+            if any(ui8Perturbation == [1, 2])
+                dSinLatSq = (dPosition(3) / dRadius)^2;
+                dJ2accel = -1.5 * dJ2coeff * dGravParam * dBodyRadius^2 / dRadius^5 * ...
+                    (dPosition .* [1 - 5 * dSinLatSq; 1 - 5 * dSinLatSq; 3 - 5 * dSinLatSq]);
             end
+            dDragAccel = zeros(3, 1);
+            if any(ui8Perturbation == [2, 3])
+                dRadialDir = dPosition / dRadius;
+                dNormalDir = cross(dPosition, dxState(4:6)) / norm(cross(dPosition, dxState(4:6)));
+                dDragAccel = [dRadialDir, cross(dNormalDir, dRadialDir), dNormalDir] * ...
+                    ComputeAeroDrag_Gauss(dElements(1), dElements(2), dElements(3), dElements(4), ...
+                                          dElements(5), dElements(6), dGravParam, 0.015, dBodyRadius);
+            end
+
+            % Compare the perturbations alone, because drag is far smaller than central gravity.
+            dCentralRate = [dxState(4:6); -dGravParam * dPosition / dRadius^3];
+            dUnperturbed = EvalRHS_GaussPlanetary(dTime, dElements, dGravParam, dBodyRadius, ...
+                dJ2coeff, dDragPoly, uint8(0));
+            self.verifyEqual(dStateJacobian * dUnperturbed, dCentralRate, 'AbsTol', 1e-8);
+            dExpected = [zeros(3, 1); dJ2accel + dDragAccel];
+            self.verifyEqual(dCartesianRate - dStateJacobian * dUnperturbed, dExpected, ...
+                'AbsTol', 1e-6 * max(norm(dExpected), 1e-9));
         end
-
-        function testPerturbationTypeOrdering(testCase)
-            % type=2 (J2+drag) rates should have larger magnitude than type=1 (J2 only) or type=3 (drag only)
-            % for a LEO orbit where both are active
-            dKepState = [6800; 0.001; deg2rad(51.6); deg2rad(30); deg2rad(60); deg2rad(30)];
-            dBcoeffPoly = 0.01; % Typical ballistic coefficient
-
-            dKepDot_J2only   = EvalRHS_GaussPlanetary(0, dKepState, testCase.dMuEarth, testCase.dRadiusEarth, ...
-                                             testCase.dJ2Earth, dBcoeffPoly, uint8(1));
-            dKepDot_J2drag   = EvalRHS_GaussPlanetary(0, dKepState, testCase.dMuEarth, testCase.dRadiusEarth, ...
-                                             testCase.dJ2Earth, dBcoeffPoly, uint8(2));
-
-            % Combined perturbation magnitude of first 5 elements should be >= J2-only
-            dMagJ2only = norm(dKepDot_J2only(1:5));
-            dMagJ2drag = norm(dKepDot_J2drag(1:5));
-
-            % Not strictly >= due to possible cancellation, but should be comparable
-            testCase.verifyGreaterThan(dMagJ2drag, 0, 'Combined perturbation must be non-zero');
-            testCase.verifyGreaterThan(dMagJ2only, 0, 'J2 perturbation must be non-zero');
-        end
-
     end
+end
+
+function dxState = ElementsToState_(dElements, dGravParam)
+% Convert [a; e; i; RAAN; argument of periapsis; true anomaly] to position and velocity.
+arguments (Input)
+    dElements  (6, 1) double
+    dGravParam (1, 1) double
+end
+
+arguments (Output)
+    dxState (6, 1) double
+end
+
+dSemiLatRect = dElements(1) * (1 - dElements(2)^2);
+dCosNu = cos(dElements(6));
+dSinNu = sin(dElements(6));
+fcnRotZ = @(dAngle) [cos(dAngle), -sin(dAngle), 0; sin(dAngle), cos(dAngle), 0; 0, 0, 1];
+dRotX = [1, 0, 0; 0, cos(dElements(3)), -sin(dElements(3)); 0, sin(dElements(3)), cos(dElements(3))];
+dPerifocal = fcnRotZ(dElements(4)) * dRotX * fcnRotZ(dElements(5));
+dxState = [dPerifocal * [dCosNu; dSinNu; 0] * dSemiLatRect / (1 + dElements(2) * dCosNu); ...
+           dPerifocal * [-dSinNu; dElements(2) + dCosNu; 0] * sqrt(dGravParam / dSemiLatRect)];
 end

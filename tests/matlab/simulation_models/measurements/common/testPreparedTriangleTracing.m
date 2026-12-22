@@ -1,245 +1,173 @@
-function strResults = testPreparedTriangleTracing()
+function objTests = testPreparedTriangleTracing
 %% SIGNATURE
-% strResults = testPreparedTriangleTracing()
+% objTests = testPreparedTriangleTracing
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
-% Check analytical hits, nearest-hit ordering, ray intervals and exact BVH parity.
-% Use deterministic synthetic meshes without production assets. Preserve the
-% caller's random stream. Exercise the actual mesh and LiDAR model interfaces.
+% Check the prepared triangle data and its ray queries: nearest hit, ray interval, ignored triangle, ties,
+% edge hits, equality of the BVH with the loop over all triangles, rejected data, and the cache of a shape
+% model.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
-% None; add SimulationGears and MathCore through their normal setup.
+% None.
 % -------------------------------------------------------------------------------------------------------------
 %% OUTPUT
-% strResults  Analytical/randomized case counts and maximum parity discrepancy.
+% objTests    Function-based MATLAB tests.
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 05-10-2026  Pietro Califano, Codex (GPT-6)  Add reusable prepared triangle tracing.
 % 07-10-2026  Pietro Califano, Codex (GPT-6)  Check sensor misses, inclusive bounds and cache serialization.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Convert to a test suite, so that the runner finds it, and
+%                                              merge testPreparedTriangleRay.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
-% BuildTriangleRayData, TraceTriangleRay, RayTraceTriangMesh, LaserRangefinderModel.
-% CShapeModel, CBaseDatastruct, yaml (load the repository's lib/yaml provider).
+% BuildTriangleRayData, ValidateTriangleRayData, TraceTriangleRay, CShapeModel, CBaseDatastruct.
 % -------------------------------------------------------------------------------------------------------------
-
-arguments (Output)
-    strResults (1, 1) struct
+objTests = functiontests(localfunctions);
 end
 
-% Place a nearer surface after a farther record and beyond the nominal centre.
+function testNearestHitAndQueryOptions(objTest)
+% Ten parallel triangles at heights 9, 8, ..., 1 and again 1 need more than one leaf. The nearest one is late
+% in the list; of two equal hits the first in the list is returned.
+dHeights = [9:-1:1, 1];
+dFaces = repmat([0, 1, 0; 0, 0, 1; 0, 0, 0], 1, 1, numel(dHeights));
+dFaces(3, :, :) = repmat(reshape(dHeights, 1, 1, []), 1, 3, 1);
+% Columns: changed query fields and expected distance and triangle (-1 and 0 for a miss)
+cellCases = {{}, 1, 9; ...
+    {'ui32IgnoreTriangle', uint32(9)}, 1, 10; ...
+    {'dMinDistance', 1}, 2, 8; ...                          % The lower bound is open
+    {'dMaxDistance', 1}, 1, 9; ...                          % The upper bound is closed
+    {'dMaxDistance', 1 - eps}, -1, 0; ...
+    {'dDirection', [0; 0; 2]}, 0.5, 9; ...                  % Distance in units of the direction length
+    {'dDirection', [0; 0; -1]}, -1, 0; ...
+    {'dDirection', [1; 0; 1e-18]}, -1, 0; ...               % Nearly parallel to the triangles
+    {'bTwoSided', false}, -1, 0};                           % Normal +Z is a back face for this ray
+for bUseBvh = [false, true]
+    strData = BuildTriangleRayData(dFaces, bUseBvh);
+    ValidateTriangleRayData(strData);
+    for dCase = 1:height(cellCases)
+        strQuery = Query_(cellCases{dCase, 1}{:});
+        [bHit, dDistance, dPoint, ui32Id] = TraceTriangleRay(strData, [0.2; 0.2; 0], strQuery);
+        objTest.verifyEqual(bHit, cellCases{dCase, 3} > 0);
+        objTest.verifyEqual(dDistance, cellCases{dCase, 2});
+        objTest.verifyEqual(ui32Id, uint32(cellCases{dCase, 3}));
+        objTest.verifyEqual(dPoint, bHit * [0.2; 0.2; dDistance * strQuery.dDirection(3)]);
+        strQuery.bAnyHit = true;
+        objTest.verifyEqual(TraceTriangleRay(strData, [0.2; 0.2; 0], strQuery), bHit);
+    end
+    % From above, the first triangle is the nearest and shows its front face
+    [bHit, dDistance, ~, ui32Id] = TraceTriangleRay(strData, [0.2; 0.2; 10], ...
+        Query_('dDirection', [0; 0; -1], 'bTwoSided', false));
+    objTest.verifyEqual({bHit, dDistance, ui32Id}, {true, 1, uint32(1)});
+    % Rays through a vertex and an edge hit, a ray beside the triangles misses
+    for dOrigin = [0, 1, 0.5; 0, 0, 0.5; 0, 0, 0]
+        objTest.verifyTrue(TraceTriangleRay(strData, dOrigin, Query_()));
+    end
+    objTest.verifyFalse(TraceTriangleRay(strData, [2; 2; 0], Query_()));
+end
+objTest.verifyGreaterThan(strData.ui32NodeCount, uint32(1));
+end
+
+function testBvhEqualsLoopOverAllTriangles(objTest)
+% Random rays toward 96 random triangles, in metres and kilometres and away from the origin.
+strInitialRng = rng(58031, 'twister');
+objTest.addTeardown(@() rng(strInitialRng));
+dFaces = randn(3, 3, 96);
+dOrigins = 3 * randn(3, 200);
+dDirections = randn(3, 200) - dOrigins;
+for dScale = [1e-3, 1, 1e3]
+    dShift = [17; -9; 3] * dScale;
+    strBvh = BuildTriangleRayData(dScale * dFaces + dShift, true);
+    strFlat = strBvh;
+    strFlat.bUseBvh = false;
+    dResults = zeros(5, size(dOrigins, 2), 2);
+    bAnyHits = false(size(dOrigins, 2), 2);
+    for idR = 1:size(dOrigins, 2)
+        dOrigin = dScale * dOrigins(:, idR) + dShift;
+        strQuery = Query_('dDirection', dScale * dDirections(:, idR));
+        strAnyQuery = Query_('dDirection', dScale * dDirections(:, idR), 'bAnyHit', true);
+        [~, dBvh, dPointBvh, ui32Bvh] = TraceTriangleRay(strBvh, dOrigin, strQuery);
+        [~, dFlat, dPointFlat, ui32Flat] = TraceTriangleRay(strFlat, dOrigin, strQuery);
+        dResults(:, idR, 1) = [double(ui32Bvh); dBvh; dPointBvh / dScale];
+        dResults(:, idR, 2) = [double(ui32Flat); dFlat; dPointFlat / dScale];
+        bAnyHits(idR, :) = [TraceTriangleRay(strBvh, dOrigin, strAnyQuery), ...
+            TraceTriangleRay(strFlat, dOrigin, strAnyQuery)];
+    end
+    objTest.verifyEqual(dResults(1, :, 1), dResults(1, :, 2));
+    objTest.verifyEqual(dResults(2:5, :, 1), dResults(2:5, :, 2), 'AbsTol', 1e-11);
+    objTest.verifyEqual(bAnyHits, repmat(dResults(1, :, 2).' > 0, 1, 2));
+    objTest.verifyGreaterThan(nnz(bAnyHits(:, 1)), 100);
+end
+end
+
+function testEmptyAndDegenerateMeshesMiss(objTest)
+for dFaceCount = [0, 1]
+    strData = BuildTriangleRayData(zeros(3, 3, dFaceCount), true);
+    objTest.verifyFalse(TraceTriangleRay(strData, zeros(3, 1), Query_()));
+end
+end
+
+function testCorruptedDataIsRejected(objTest)
+% The compiled queries do not check their input, so the validator must find each inconsistency.
+strData = BuildTriangleRayData(randn(RandStream('twister', 'Seed', 1), 3, 3, 20), true);
+ValidateTriangleRayData(strData);
+cellCases = {'dVertex0', @(dValue) dValue * NaN, 'Geometry'; ...
+    'ui32TriangleCount', @double, 'IndexType'; ...
+    'bUseBvh', @double, 'Counts'; ...
+    'ui32TriangleCount', @(ui32Value) ui32Value + 1, 'Capacity'; ...
+    'ui32TriangleOrder', @(ui32Value) [ui32Value(2), ui32Value(2:end)], 'Permutation'; ...
+    'ui32LeafStart', @(ui32Value) ui32Value(1:end-1), 'NodeCapacity'; ...
+    'ui32NodeCount', @(ui32Value) uint32(0), 'MissingTree'; ...
+    'dNodeMax', @(dValue) dValue - 100, 'Bounds'; ...
+    'dNodeMin', @(dValue) dValue + [0, ones(1, size(dValue, 2) - 1)], 'Bounds'; ...
+    'ui32LeafStart', @(ui32Value) ui32Value + 20, 'Leaf'; ...
+    'ui32NodeLeft', @(ui32Value) ones(size(ui32Value), 'uint32'), 'Topology'; ...
+    'ui32LeafCount', @(ui32Value) ui32Value - uint32(ui32Value > 1), 'Topology'};  % Triangles in no leaf
+for dCase = 1:height(cellCases)
+    strBad = strData;
+    strBad.(cellCases{dCase, 1}) = cellCases{dCase, 2}(strBad.(cellCases{dCase, 1}));
+    objTest.verifyError(@() ValidateTriangleRayData(strBad), ...
+        ['ValidateTriangleRayData:', cellCases{dCase, 3}], cellCases{dCase, 1});
+end
+objTest.verifyError(@() ValidateTriangleRayData(rmfield(strData, 'dEdge1')), 'ValidateTriangleRayData:Schema');
+end
+
+function testShapeModelCacheFollowsMesh(objTest)
+% The shape model prepares its ray data once. The data are not exported or saved, and a changed length unit
+% or a simplified mesh does not use the old data.
 dTriangle = [0, 1, 0; 0, 0, 1; 0, 0, 0];
-dFaces = cat(3, dTriangle + [0;0;5], dTriangle + [0;0;2], dTriangle - [0;0;1]);
-strBvh = BuildTriangleRayData(dFaces, true);
-strFlat = strBvh;
-strFlat.bUseBvh = false;
-strQuery = struct('dDirection', [0;0;1], 'bAnyHit', false, 'bTwoSided', true, ...
-    'dMinDistance', 0, 'dMaxDistance', Inf, 'ui32IgnoreTriangle', uint32(0));
-[bHit, dRange, dPoint, ui32Id] = TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery);
-assert(bHit && dRange == 2 && ui32Id == 2 && norm(dPoint-[0.2;0.2;2]) < 1e-14);
-
-% Require the same physical return under every triangle-record permutation.
-dPermutations = perms(1:3);
-for ui32Index = uint32(1):uint32(size(dPermutations, 1))
-    strData = BuildTriangleRayData(dFaces(:, :, dPermutations(ui32Index, :)), true);
-    [bHit, dRange] = TraceTriangleRay(strData, [0.2;0.2;0], strQuery);
-    assert(bHit && dRange == 2);
-end
-
-% Check open lower bounds, closed upper bounds, exclusions and one-sided tests.
-strQuery.dMaxDistance = 1.9;
-assert(~TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery));
-strQuery.dMaxDistance = 2;
-assert(TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery));
-strQuery.dMaxDistance = Inf;
-strQuery.dMinDistance = 2;
-[bHit, dRange] = TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery);
-assert(bHit && dRange == 5);
-strQuery.dMinDistance = 0;
-strQuery.ui32IgnoreTriangle = uint32(2);
-[bHit, dRange] = TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery);
-assert(bHit && dRange == 5);
-strQuery.ui32IgnoreTriangle = uint32(0);
-strQuery.bTwoSided = false;
-assert(~TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery));
-strQuery.bTwoSided = true;
-strQuery.dDirection = [0;0;2];
-[bHit, dRange, dPoint] = TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery);
-assert(bHit && dRange == 1 && norm(dPoint-[0.2;0.2;2]) < 1e-14);
-strQuery.dDirection = [0;0;1];
-
-% Reject empty/degenerate meshes and preserve exact nearest-hit ties.
-strEmpty = BuildTriangleRayData(zeros(3, 3, 0), true);
-assert(~TraceTriangleRay(strEmpty, zeros(3, 1), strQuery));
-strDegenerate = BuildTriangleRayData(zeros(3, 3, 1), true);
-assert(~TraceTriangleRay(strDegenerate, zeros(3, 1), strQuery));
-strTie = BuildTriangleRayData(repmat(dFaces(:, :, 2), 1, 1, 9), true);
-[~, ~, ~, ui32Id] = TraceTriangleRay(strTie, [0.2;0.2;0], strQuery);
-assert(ui32Id == 1);
-
-% Exercise source sensor calls with the prepared and legacy mesh schemas.
-strMesh = struct('dVerticesPositions', reshape(dFaces, 3, []), ...
-    'i32triangVertexPtrs', reshape(int32(1:9), 3, []));
-[bHit, dRange] = RayTraceTriangMesh(strMesh, [0;0;1], [0.2;0.2;0], [0;0;1], false);
-assert(bHit && dRange == 2);
-strMesh.strRayData = strBvh;
-[dRange, bHit, bValid] = LaserRangefinderModel(strMesh, [0;0;1], [0.2;0.2;0], ...
-    0, 0, [0;0;1], [0;10], false, false, true);
-assert(bHit && bValid && dRange == 2);
-[~, bHit, bValid] = LaserRangefinderModel(strMesh, [0;0;1], [0.2;0.2;0], ...
-    0, 0, [0;0;1], [0;1], false, false, true);
-assert(bHit && ~bValid);
-
-% Accept a visible protrusion when the nominal centre is behind the sensor.
-[dRange, bHit, bValid] = LaserRangefinderModel(strMesh, [0;0;1], [0.2;0.2;0], ...
-    0, 0, [0;0;-10], [0;10], false, false, true);
-assert(bHit && bValid && dRange == 2);
-[dRange, bHit, bValid] = LaserRangefinderModel(strMesh, [0;0;-1], [0.2;0.2;-2], ...
-    0, 0, zeros(3, 1), [0;10], false, false, false);
-assert(~bHit && ~bValid && dRange == -1);
-
-% A geometric miss consumes no sensor noise and retains exact miss outputs.
-strRngBeforeMiss = rng;
-[dRange, bHit, bValid, dPoint, dError] = LaserRangefinderModel( ...
-    strMesh, [0;0;-1], [0.2;0.2;-2], 100, 100, zeros(3, 1), [0;10], true, false, false);
-assert(~bHit && ~bValid && dRange == -1 && dError == 0 && all(dPoint == 0));
-assert(isequal(rng, strRngBeforeMiss));
-
-% A physical endpoint remains valid when sensor bias moves the reported range outside its interval.
-for dBound = [2, 3]
-    [dRange, bHit, bValid, ~, dError] = LaserRangefinderModel( ...
-        strMesh, [0;0;1], [0.2;0.2;0], 0, dBound - 2, zeros(3, 1), ...
-        [2;2], true, false, true);
-    assert(bHit && bValid && dRange == dBound && dError == dBound - 2);
-end
-
-% Check grazing/shared-edge hits and nearly parallel rays on analytical geometry.
-for dOrigin = [0, 1, 0.5; 0, 0, 0.5; 0, 0, 0]
-    [bHit, dRange] = TraceTriangleRay(strBvh, dOrigin, strQuery);
-    assert(bHit && dRange == 2);
-end
-strQuery.dDirection = [1;0;1e-18];
-assert(~TraceTriangleRay(strBvh, [0.2;0.2;0], strQuery));
-strQuery.dDirection = [0;0;1];
-
-% Reject malformed host payloads before they reach unchecked generated queries.
-cellInvalid = cell(1, 10);
-cellInvalid{1} = rmfield(strBvh, 'dEdge1');
-cellInvalid{2} = strBvh;
-cellInvalid{2}.dVertex0(1) = NaN;
-cellInvalid{3} = strBvh;
-cellInvalid{3}.ui32TriangleCount = 3;
-cellInvalid{4} = strBvh;
-cellInvalid{4}.ui32TriangleOrder(1) = 2;
-cellInvalid{5} = strBvh;
-cellInvalid{5}.ui32TriangleCount = uint32(20);
-cellInvalid{6} = strBvh;
-cellInvalid{6}.dNodeMax(:, 1) = -Inf;
-cellInvalid{7} = strBvh;
-cellInvalid{7}.ui32LeafStart(1) = 0;
-cellInvalid{8} = strBvh;
-cellInvalid{8}.dNodeMin(:, 1) = [100;100;100];
-cellInvalid{9} = strBvh;
-cellInvalid{9}.ui32NodeCount = uint32(0);
-cellInvalid{10} = strBvh;
-cellInvalid{10}.bUseBvh = 1;
-for ui32Case = uint32(1):uint32(numel(cellInvalid))
-    ExpectInvalidRayData_(cellInvalid{ui32Case});
-end
-
-% Cache numeric geometry once and invalidate it through existing mesh mutation.
+dFaces = cat(3, dTriangle + [0; 0; 5], dTriangle + [0; 0; 2], dTriangle - [0; 0; 1]);
 objShape = CShapeModel('struct', struct('ui32triangVertexPtr', uint32(reshape(1:9, 3, [])), ...
     'dVerticesPos', reshape(dFaces, 3, [])), 'm', 'm', true, 'Fixture', true);
 objShape = objShape.prepareRayTracingData(true);
-strCached = objShape.getRayTracingModel();
-assert(isfield(strCached, 'strRayData') && strCached.strRayData.ui32TriangleCount == 3);
-objShape = objShape.prepareRayTracingData(true);
-assert(isequal(objShape.getRayTracingModel(), strCached));
+strModel = objShape.getRayTracingModel();
+[bHit, dRange] = TraceTriangleRay(strModel.strRayData, [0.2; 0.2; 0], Query_());
+objTest.verifyTrue(bHit);
+objTest.verifyEqual(dRange, 2);
 
-% Runtime caches are excluded from direct, nested, JSON, YAML and MAT exports.
-strExport = objShape.toStruct();
-assert(~isfield(strExport, 'strRayCache_') && isfield(strExport, 'dVerticesPos'));
-strNested = CBaseDatastruct.toStructStatic(struct('objShape', objShape));
-assert(~isfield(strNested.objShape, 'strRayCache_'));
-assert(~contains(CBaseDatastruct.toJsonStatic(objShape), 'strRayCache_'));
-assert(~contains(CBaseDatastruct.toYamlStatic(objShape), 'strRayCache_'));
-charSavedShape = [tempname, '.mat'];
-objSaveCleanup = onCleanup(@() delete(charSavedShape));
-save(charSavedShape, 'objShape');
-strLoaded = load(charSavedShape, 'objShape');
-assert(~isfield(strLoaded.objShape.getRayTracingModel(), 'strRayData'));
-assert(isequal(strLoaded.objShape.getShapeStruct(), objShape.getShapeStruct()));
+strExport = CBaseDatastruct.toStructStatic(struct('objShape', objShape));
+objTest.verifyTrue(isfield(strExport.objShape, 'dVerticesPos'));
+objTest.verifyFalse(isfield(strExport.objShape, 'strRayCache_'));
+objFolder = objTest.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+charFile = fullfile(objFolder.Folder, 'shape.mat');
+save(charFile, 'objShape');
+strLoaded = load(charFile, 'objShape');
+objTest.verifyFalse(isfield(strLoaded.objShape.getRayTracingModel(), 'strRayData'));
+objTest.verifyEqual(strLoaded.objShape.getShapeStruct(), objShape.getShapeStruct());
 
 objShape.charTargetUnitOutput = 'km';
-try
-    objShape.getRayTracingModel();
-    error('testPreparedTriangleTracing:MissingUnitError', 'Stale units were accepted.');
-catch objError
-    assert(strcmp(objError.identifier, 'CShapeModel:StaleRayUnits'));
-end
+objTest.verifyError(@() objShape.getRayTracingModel(), 'CShapeModel:StaleRayUnits');
 objShape.charTargetUnitOutput = 'm';
 objShape = objShape.SimplifyMesh(100);
-strCleared = objShape.getRayTracingModel();
-assert(~isfield(strCleared, 'strRayData') && isempty(strCleared.dVerticesPositions));
-
-% Compare random queries against the flat oracle in identical transformed units.
-strInitialRng = rng;
-objRandomCleanup = onCleanup(@() rng(strInitialRng));
-rng(58031, 'twister');
-dRandomFaces = randn(3, 3, 96);
-dOrigins = 3*randn(3, 512);
-dDirections = randn(3, 512);
-dMaxError = 0;
-for dScale = [1e-3, 1, 1e3]
-    dShift = [17;-9;3]*dScale;
-    strBvh = BuildTriangleRayData(dScale*dRandomFaces+dShift, true);
-    strFlat = strBvh;
-    strFlat.bUseBvh = false;
-    for ui32Ray = uint32(1):uint32(size(dDirections, 2))
-        strQuery.dDirection = dDirections(:, ui32Ray);
-        dOrigin = dScale*dOrigins(:, ui32Ray)+dShift;
-        [bBvh, dBvh, dBvhPoint, ui32BvhId] = TraceTriangleRay(strBvh, dOrigin, strQuery);
-        [bFlat, dFlat, dFlatPoint, ui32FlatId] = TraceTriangleRay(strFlat, dOrigin, strQuery);
-        assert(bBvh == bFlat && ui32BvhId == ui32FlatId);
-        assert(abs(dBvh-dFlat) <= 1e-12*max(1, abs(dFlat)));
-        dMaxError = max(dMaxError, norm(dBvhPoint-dFlatPoint));
-        strQuery.bAnyHit = true;
-        assert(TraceTriangleRay(strBvh, dOrigin, strQuery) == TraceTriangleRay(strFlat, dOrigin, strQuery));
-        strQuery.bAnyHit = false;
-    end
-end
-strResults = struct('ui32PayloadRejections', uint32(10), ...
-    'ui32RandomizedCases', uint32(3072), 'dMaxPositionDifference', dMaxError);
-fprintf('PREPARED_TRACE_PASS: %u random mode/unit cases, maximum point discrepancy %.3g\n', ...
-    strResults.ui32RandomizedCases, dMaxError);
+objTest.verifyFalse(isfield(objShape.getRayTracingModel(), 'strRayData'));
 end
 
-function ExpectInvalidRayData_(strData)
-%% SIGNATURE
-% ExpectInvalidRayData_(strData)
-% -------------------------------------------------------------------------------------------------------------
+function strQuery = Query_(varargin)
 %% DESCRIPTION
-% Require an identified validation failure for a deliberately malformed payload.
+% Return a query along +Z for the nearest hit from either side, with the given fields changed.
 % -------------------------------------------------------------------------------------------------------------
-%% INPUT
-% strData  Prepared geometry with a corrupted field.
-% -------------------------------------------------------------------------------------------------------------
-%% OUTPUT
-% None; assert when the payload is accepted or fails outside the validator.
-% -------------------------------------------------------------------------------------------------------------
-%% CHANGELOG
-% 07-10-2026  Pietro Califano, Codex (GPT-6)  Document malformed-payload acceptance checks.
-% -------------------------------------------------------------------------------------------------------------
-%% DEPENDENCIES
-% ValidateTriangleRayData.
-% -------------------------------------------------------------------------------------------------------------
-arguments (Input)
-    strData (1, 1) struct
+strQuery = struct('dDirection', [0; 0; 1], 'bAnyHit', false, 'bTwoSided', true, ...
+    'dMinDistance', 0, 'dMaxDistance', Inf, 'ui32IgnoreTriangle', uint32(0));
+for dField = 1:2:nargin
+    strQuery.(varargin{dField}) = varargin{dField + 1};
 end
-try
-    ValidateTriangleRayData(strData);
-catch objError
-    assert(startsWith(objError.identifier, 'ValidateTriangleRayData:'));
-    return
-end
-error('testPreparedTriangleTracing:MissingError', 'Invalid numeric geometry was accepted.');
 end

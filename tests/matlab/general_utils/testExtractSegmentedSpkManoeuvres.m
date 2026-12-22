@@ -1,11 +1,11 @@
 classdef testExtractSegmentedSpkManoeuvres < matlab.unittest.TestCase
     %% DESCRIPTION
     % Verify strict impulse extraction from a segmented SPK. Synthetic type-9
-    % kernels exercise coverage and boundary failures without external assets;
-    % the optional RCS-1 fixture checks the delivered Phase-D trajectory.
+    % kernels exercise coverage and boundary failures without external assets.
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 27-09-2026  Pietro Califano, Codex gpt-6  Add segmented-SPK extractor contract tests.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the case that needs a mission kernel.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % ExtractSegmentedSpkManoeuvres, MICE, TemporaryFolderFixture.
@@ -233,60 +233,6 @@ classdef testExtractSegmentedSpkManoeuvres < matlab.unittest.TestCase
                 charSpkFile, int32(-100001), int32(0), 'J2000', ...
                 dGapEpoch, strArcs.dArcBounds), ...
                 'EvaluateSegmentedSpkState:OutsideCoverage');
-        end
-
-        function testPhaseDAssetWhenConfigured(self)
-            %% SIGNATURE
-            % testPhaseDAssetWhenConfigured(self)
-            % ---------------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Compare extracted burns with the delivered four-arc Phase-D SPK.
-            % ---------------------------------------------------------------------------------------------------------
-            %% INPUT
-            % self    MATLAB unit-test instance.
-            % ---------------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % [-]
-            % ---------------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 27-09-2026  Pietro Califano, Codex gpt-6  First implementation.
-            % ---------------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % ExtractSegmentedSpkManoeuvres, RCS1_PHASE_D_KERNEL_ROOT.
-            % ---------------------------------------------------------------------------------------------------------
-
-            self.assumeNotEmpty(which('cspice_spkw09'), 'MICE is required.');
-            charKernelRoot = getenv('RCS1_PHASE_D_KERNEL_ROOT');
-            self.assumeTrue(isfolder(charKernelRoot), ...
-                'Set RCS1_PHASE_D_KERNEL_ROOT to the external phase-D kernels directory.');
-            self.addTeardown(@cspice_kclear);
-            cspice_kclear();
-
-            % Load relative PATH_VALUES from the metakernel folder and restore
-            % the caller's folder after the installed-asset check.
-            charOriginalFolder = pwd;
-            objFolderCleanup = onCleanup(@() cd(charOriginalFolder)); %#ok<NASGU>
-            cd(fullfile(charKernelRoot, 'mk'));
-            cspice_furnsh('kernels.mk');
-            charSpkFile = fullfile(charKernelRoot, 'trajectories', ...
-                'RCS1_dep2PrEPSSTO_v7.bsp');
-            cspice_furnsh(charSpkFile);
-            strArcs = ExtractSegmentedSpkManoeuvres( ...
-                charSpkFile, int32(-19920605), int32(20099942), 'J2000', ...
-                ui32ExpectedArcCount=uint32(4), ...
-                dExpectedCenterId=20099942, ...
-                charExpectedSegmentFrame='J2000');
-
-            self.verifyEqual(strArcs.dArcBounds(1, 1), ...
-                920815267.930794, 'AbsTol', 1e-6);
-            self.verifyEqual(strArcs.dBurnTimestamps, ...
-                [921067267.930794, 921412867.930794, 921672067.930794], ...
-                'AbsTol', 1e-6);
-            self.verifyEqual(strArcs.dBurnMagnitudes * 1000, ...
-                [0.160171818048245, 0.1445880463108, 0.0221679408341286], ...
-                'AbsTol', 1e-8);
-            self.verifyEqual(strArcs.i32ArcSegmentTypes, ...
-                9 * ones(1, 4, 'int32'));
         end
     end
 

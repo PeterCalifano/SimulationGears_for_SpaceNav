@@ -6,28 +6,11 @@ classdef testAttitudePointingGenerator < matlab.unittest.TestCase
     %% CHANGELOG
     % 22-07-2026    Pietro Califano, Codex     Replace the interactive script with deterministic headless tests.
     % 22-07-2026    Pietro Califano, Codex     Cover the zero-displacement public-method contract.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the constraint and the spread that each mode
+    %                                              promises; merge the default and legacy cases.
     % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
-        function testDefaultPointingIsHeadlessAndRightHanded(testCase)
-            dCameraPosition_Frame = [10.0; 0.0; 0.0];
-            dTargetPosition_Frame = zeros(3, 1);
-            dSunPosition_Frame = [0.0; 10.0; 2.0];
-            ui32FigureCountBefore = uint32(numel(findall(groot, 'Type', 'figure')));
-
-            objGenerator = CAttitudePointingGenerator( ...
-                dCameraPosition_Frame, dTargetPosition_Frame, dSunPosition_Frame);
-            [~, dOutRot3, dDCM_FrameFromPose, dOffPointingAngles] = objGenerator.pointToTarget();
-
-            dExpectedBoresight_Frame = (dTargetPosition_Frame - dCameraPosition_Frame) ./ ...
-                norm(dTargetPosition_Frame - dCameraPosition_Frame);
-            testCase.verifyEqual(dDCM_FrameFromPose(:, 3), dExpectedBoresight_Frame, 'AbsTol', 1.0e-12);
-            testCase.verifyEqual(dOutRot3, dDCM_FrameFromPose, 'AbsTol', 0.0);
-            testCase.verifyEqual(dOffPointingAngles, 0.0, 'AbsTol', 0.0);
-            testCase.VerifyProperDCMs_(dDCM_FrameFromPose);
-            testCase.verifyEqual(uint32(numel(findall(groot, 'Type', 'figure'))), ui32FigureCountBefore);
-        end
-
         function testConstraintModesPreservePointingTriad(testCase)
             dCameraPosition_Frame = [10.0; 0.0; 0.0];
             dTargetPosition_Frame = zeros(3, 1);
@@ -41,6 +24,7 @@ classdef testAttitudePointingGenerator < matlab.unittest.TestCase
                 dCameraPosition_Frame, dTargetPosition_Frame, dSunPosition_Frame);
             [~, ~, dDCMsun] = objGenerator.pointToTarget( ...
                 'enumConstraintType', "YorthogonalSun");
+            [~, dOutRot3, dDCMlegacy] = objGenerator.pointToTarget_SunDirConstraint();
             [~, ~, dDCMlvlh] = objGenerator.pointToTarget( ...
                 'dVelocity_Frame', dVelocity_Frame, ...
                 'enumConstraintType', "trackLVLH");
@@ -48,27 +32,22 @@ classdef testAttitudePointingGenerator < matlab.unittest.TestCase
                 'dAuxiliaryAxis', dAuxiliaryAxis_Frame, ...
                 'enumConstraintType', "auxiliaryAxis");
 
+            % +X is along the velocity or the auxiliary axis, which are orthogonal to the boresight here. In the
+            % Sun mode, +Y is orthogonal to the Sun direction and +X is on the side of the Sun.
             dCameraFromSun_Frame = dSunPosition_Frame - dCameraPosition_Frame;
             testCase.verifyEqual(dDCMsun(:, 3), dExpectedBoresight_Frame, 'AbsTol', 1.0e-12);
-            testCase.verifyEqual(dot(dDCMsun(:, 2), dCameraFromSun_Frame), 0.0, 'AbsTol', 1.0e-12);
+            testCase.verifyEqual(dDCMsun(:, 1), [0.0; 10.0; 2.0] / sqrt(104.0), 'AbsTol', 1.0e-12);
             testCase.verifyEqual(dDCMlvlh(:, 3), dExpectedBoresight_Frame, 'AbsTol', 1.0e-12);
-            testCase.verifyEqual(dot(dDCMlvlh(:, 2), dVelocity_Frame), 0.0, 'AbsTol', 1.0e-12);
+            testCase.verifyEqual(dDCMlvlh(:, 1), [0.0; 2.0; 1.0] / sqrt(5.0), 'AbsTol', 1.0e-12);
             testCase.verifyEqual(dDCMaux(:, 3), dExpectedBoresight_Frame, 'AbsTol', 1.0e-12);
-            testCase.verifyEqual(dot(dDCMaux(:, 2), dAuxiliaryAxis_Frame), 0.0, 'AbsTol', 1.0e-12);
+            testCase.verifyEqual(dDCMaux(:, 1), [0.0; 2.0; 1.0] / sqrt(5.0), 'AbsTol', 1.0e-12);
 
-            testCase.VerifyProperDCMs_(cat(3, dDCMsun, dDCMlvlh, dDCMaux));
-        end
+            % The older method has the opposite convention: its +Z axis points away from the target
+            testCase.verifyEqual(dDCMlegacy(:, 3), -dExpectedBoresight_Frame, 'AbsTol', 1.0e-12);
+            testCase.verifyEqual(dot(dDCMlegacy(:, 2), dCameraFromSun_Frame), 0.0, 'AbsTol', 1.0e-12);
+            testCase.verifyEqual(dOutRot3, dDCMlegacy);
 
-        function testUnitSunDirectionIsAccepted(testCase)
-            dCameraPosition_Frame = [10.0; 0.0; 0.0];
-            dTargetPosition_Frame = zeros(3, 1);
-            dSunDirection_Frame = [0.0; 1.0; 0.0];
-            objGenerator = CAttitudePointingGenerator( ...
-                dCameraPosition_Frame, dTargetPosition_Frame, dSunDirection_Frame);
-
-            [~, ~, dDCM_FrameFromPose] = objGenerator.pointToTarget();
-
-            testCase.VerifyProperDCMs_(dDCM_FrameFromPose);
+            testCase.VerifyProperDCMs_(cat(3, dDCMsun, dDCMlvlh, dDCMaux, dDCMlegacy));
         end
 
         function testSeededScatteringReportsGeometricOffPointing(testCase)
@@ -269,45 +248,37 @@ classdef testAttitudePointingGenerator < matlab.unittest.TestCase
             testCase.VerifyProperDCMs_(cat(3, dDCM_OutOfPlane, dDCM_InPlane));
         end
 
-        function testStochasticDisplacementDistributionBranches(testCase)
-            ui32NumSamples = uint32(4);
-            dLookAtPoint_Frame = repmat([10.0; 0.0; 0.0], 1, double(ui32NumSamples));
-            dReferenceAxis_Frame = repmat([0.0; 0.0; 1.0], 1, double(ui32NumSamples));
-            cellDistributions = {"gaussian", "uniform", ...
-                                 "gaussian_same_on_batch", "uniform_same_on_batch"};
+        function testScatterAnglesFollowDistribution(testCase)
+            % The scatter angle is normal or uniform with the given sigma; the uniform one stays within
+            % sqrt(3)*sigma. The "same on batch" modes use one angle for all poses. The tolerance of the
+            % sample rms is five standard errors.
+            dNumSamples = 2000;
+            dSigma = deg2rad(2.0);
+            dLookAtPoint_Frame = repmat([10.0; 0.0; 0.0], 1, dNumSamples);
+            dReferenceAxis_Frame = repmat([0.0; 0.0; 1.0], 1, dNumSamples);
+            strInitialRng = rng(4, 'twister');
+            testCase.addTeardown(@() rng(strInitialRng));
 
-            for ui32DistributionIdx = uint32(1):uint32(numel(cellDistributions))
-                charDistribution = cellDistributions{double(ui32DistributionIdx)};
-                rng(double(ui32DistributionIdx), 'twister');
-                [dBoresight_Frame, ~] = CAttitudePointingGenerator.ComputeDisplacedBoresight( ...
+            for charDistribution = ["gaussian", "uniform", "gaussian_same_on_batch", "uniform_same_on_batch"]
+                dBoresight_Frame = CAttitudePointingGenerator.ComputeDisplacedBoresight( ...
                     dLookAtPoint_Frame, dReferenceAxis_Frame, 0.0, ...
                     'enumDisplacementMode', "rotate3d", ...
-                    'dDisplaceSigma', deg2rad(2.0), ...
+                    'dDisplaceSigma', dSigma, ...
                     'enumDisplaceDistribution', charDistribution);
-
-                testCase.verifyEqual(vecnorm(dBoresight_Frame, 2, 1), ...
-                    ones(1, double(ui32NumSamples)), 'AbsTol', 1.0e-12);
-                testCase.verifyTrue(all(isfinite(dBoresight_Frame), 'all'));
-
-                if contains(charDistribution, "same_on_batch")
-                    testCase.verifyEqual(dBoresight_Frame, ...
-                        repmat(dBoresight_Frame(:, 1), 1, double(ui32NumSamples)), ...
-                        'AbsTol', 1.0e-12);
+                testCase.verifyEqual(vecnorm(dBoresight_Frame), ones(1, dNumSamples), 'AbsTol', 1.0e-12);
+                dAngles = acos(min(dBoresight_Frame(1, :), 1.0));
+                switch charDistribution
+                    case "gaussian"
+                        testCase.verifyEqual(rms(dAngles), dSigma, 'RelTol', 5.0 / sqrt(2.0 * dNumSamples));
+                    case "uniform"
+                        testCase.verifyLessThanOrEqual(max(dAngles), sqrt(3.0) * dSigma * (1.0 + 1.0e-9));
+                        testCase.verifyEqual(rms(dAngles), dSigma, 'RelTol', 5.0 / sqrt(5.0 * dNumSamples));
+                    otherwise
+                        testCase.verifyGreaterThan(dAngles(1), 0.0);
+                        testCase.verifyEqual(dBoresight_Frame, ...
+                            repmat(dBoresight_Frame(:, 1), 1, dNumSamples), 'AbsTol', 1.0e-12);
                 end
             end
-        end
-
-        function testLegacySunConstraintStillReturnsProperDCM(testCase)
-            dCameraPosition_Frame = [10.0; 0.0; 0.0];
-            dTargetPosition_Frame = zeros(3, 1);
-            dSunPosition_Frame = [0.0; 10.0; 2.0];
-            objGenerator = CAttitudePointingGenerator( ...
-                dCameraPosition_Frame, dTargetPosition_Frame, dSunPosition_Frame);
-
-            [~, dOutRot3, dDCM_FrameFromPose] = objGenerator.pointToTarget_SunDirConstraint();
-
-            testCase.verifyEqual(dOutRot3, dDCM_FrameFromPose, 'AbsTol', 0.0);
-            testCase.VerifyProperDCMs_(dDCM_FrameFromPose);
         end
 
         function testRejectsZeroConstraintVectors(testCase)

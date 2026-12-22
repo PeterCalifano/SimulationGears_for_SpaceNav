@@ -1,441 +1,201 @@
 classdef testEvalRHS_InertialDynMaxFidelity < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Verify force-model selection and independent acceleration references.
-    % Check that the selected panel or cannonball force occupies dAccSRP.
+    % Check how the max-fidelity dynamics combine their models: gravity model selection, target attitude,
+    % third bodies, cannonball solar pressure, eclipse, the Jacobian of the sum, and invalid gravity data.
+    % testEvalJac_InertialDynMaxFidelityPanelSRP covers the plate and table models.
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 01-10-2026  Pietro Califano, Codex GPT-6  Verify shared selected-SRP diagnostics.
     % 08-12-2026  Pietro Califano, Claude (Opus 5.5)  Verify that body-fixed gravity follows the fitted target attitude.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the gravity selection cases and check the Jacobian of
+    %                                                 all models together.
     % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % EvalRHS_InertialDynMaxFidelity, EvalJac_InertialDynMaxFidelity, EvalPolyhedronGrav,
+    % EvalExtSphHarmExpInWorldFrame, BuildInertialDynTestFixture, ComputeFiniteDiffJacobian.
+    % -------------------------------------------------------------------------------------------------------------
+
+    properties (TestParameter)
+        charGravityModel = {'none', 'central', 'harmonics', 'polyhedron'}
+        charFieldModel = {'harmonics', 'polyhedron'}
+    end
+
     methods (Test)
-        function testMatchesOrbitRHSWhenPerturbationsDisabled(testCase)
-            dxState = [4; 0; 0; 0; 0.2; 0];
-            strDynParams = testCase.buildDynParams();
-            strModelConfigFlags = struct('bIncludeThirdBodies', false, ...
-                              'bIncludeSRP', false, ...
-                              'bIncludeSphericalHarmonics', false);
-
-            dxMax = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strModelConfigFlags);
-            dxOrbit = EvalRHS_InertialDynOrbit(dxState, eye(3), ...
-                                               strDynParams.strMainData.dGM, ...
-                                               strDynParams.strMainData.dRefRadius, ...
-                                               [], [], [], [], uint32(0));
-
-            testCase.verifyEqual(dxMax, dxOrbit, 'AbsTol', 0.0);
+        function testGravityModelSelection(self, charGravityModel)
+            % The data hold all models. The flags must select exactly one, on top of central gravity.
+            [strDynParams, strFlags, dxState] = BuildInertialDynTestFixture();
+            strMain = strDynParams.strMainData;
+            dPosition = dxState(1:3);
+            dExpected = -strMain.dGM * dPosition / norm(dPosition)^3;
+            strFlags.bIncludeMainGravity = true;
+            switch charGravityModel
+                case 'none'
+                    strFlags.bIncludeMainGravity = false;
+                    dExpected = zeros(3, 1);
+                    ui8ExpectedModel = uint8(0);
+                case 'central'
+                    ui8ExpectedModel = uint8(1);
+                case 'harmonics'
+                    strFlags.bIncludeSphericalHarmonics = true;
+                    [~, dFieldAccel] = EvalExtSphHarmExpInWorldFrame(dPosition, eye(3), uint32(2), ...
+                        strMain.dSHcoeff, strMain.dGM, strMain.dRefRadius);
+                    dExpected = dExpected + dFieldAccel;
+                    ui8ExpectedModel = uint8(2);
+                case 'polyhedron'
+                    strFlags.bIncludePolyhedronGravity = true;
+                    strMesh = strMain.strPolyhedronGravityData;
+                    dExpected = EvalPolyhedronGrav(dPosition, strMesh.ui32FaceVertexIds, ...
+                        strMesh.dVerticesPos, strMesh.dDensity, strMesh.ui32EdgeVertexIds, ...
+                        strMesh.dEdgeDyadics, strMesh.dFaceDyadics, strMesh.dGravConst);
+                    ui8ExpectedModel = uint8(3);
+            end
+            [dRate, strInfo] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strFlags);
+            self.verifyEqual(dRate, [dxState(4:6); dExpected], 'AbsTol', 1e-14);
+            self.verifyEqual(strInfo.ui8SelectedGravityModel, ui8ExpectedModel);
         end
 
-        function testAllZeroSphericalHarmonicsPayloadIsValid(testCase)
-            dxState = [7200.0; 300.0; -200.0; 0.0; 7.2; 0.1];
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strMainData.dSHcoeff = zeros(4, 2);
-            strDynParams.strMainData.ui16MaxSHdegree = uint16(2);
-            strModelConfigFlags = struct('bIncludeThirdBodies', false, ...
-                                         'bIncludeSRP', false, ...
-                                         'bIncludeSphericalHarmonics', true);
+        function testInvalidGravityDataIsRejected(self)
+            [strDynParams, strFlags, dxState] = BuildInertialDynTestFixture();
+            strFlags.bIncludeMainGravity = true;
+            strFlags.bIncludeSphericalHarmonics = true;
+            fcnEvaluate = @(strData, strSelection) EvalRHS_InertialDynMaxFidelity(0.0, dxState, strData, strSelection);
 
-            dxWithZeroSH = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strModelConfigFlags);
-
-            strDynParams.strMainData.dSHcoeff = [];
-            strDynParams.strMainData.ui16MaxSHdegree = uint16(0);
-            dxCentral = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strModelConfigFlags);
-
-            testCase.verifyEqual(dxWithZeroSH, dxCentral, 'AbsTol', 1e-14);
-        end
-
-        function testNonEmptySphericalHarmonicsRequiresValidDegree(testCase)
-            dxState = [7200.0; 300.0; -200.0; 0.0; 7.2; 0.1];
-            strModelConfigFlags = struct('bIncludeThirdBodies', false, ...
-                                         'bIncludeSRP', false, ...
-                                         'bIncludeSphericalHarmonics', true);
-
-            strDynParamsMissingDegree = testCase.buildDynParams();
-            strDynParamsMissingDegree.strMainData.dSHcoeff = zeros(4, 2);
-            strDynParamsMissingDegree.strMainData = rmfield(strDynParamsMissingDegree.strMainData, 'ui16MaxSHdegree');
-
-            testCase.verifyError(@() EvalRHS_InertialDynMaxFidelity(0.0, dxState, ...
-                strDynParamsMissingDegree, strModelConfigFlags), ...
+            strNoDegree = strDynParams;
+            strNoDegree.strMainData = rmfield(strNoDegree.strMainData, 'ui16MaxSHdegree');
+            self.verifyError(@() fcnEvaluate(strNoDegree, strFlags), ...
                 'ResolveInertialDynMaxFidelityConfig:MissingSHDegree');
-
-            strDynParamsInvalidDegree = testCase.buildDynParams();
-            strDynParamsInvalidDegree.strMainData.dSHcoeff = zeros(4, 2);
-            strDynParamsInvalidDegree.strMainData.ui16MaxSHdegree = uint16(1);
-
-            testCase.verifyError(@() EvalRHS_InertialDynMaxFidelity(0.0, dxState, ...
-                strDynParamsInvalidDegree, strModelConfigFlags), ...
+            strLowDegree = strDynParams;
+            strLowDegree.strMainData.ui16MaxSHdegree = uint16(1);
+            self.verifyError(@() fcnEvaluate(strLowDegree, strFlags), ...
                 'ResolveInertialDynMaxFidelityConfig:InvalidSHDegree');
-        end
-
-        function testBodyFixedGravityFollowsFittedTargetAttitude(testCase)
-            %% SIGNATURE
-            % testBodyFixedGravityFollowsFittedTargetAttitude(testCase)
-            % -----------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Fit the attitude of a spinning target with the production quaternion writer, then check that the
-            % harmonic acceleration and its Jacobian turn with the target. The reference is the same field
-            % evaluated in the target frame, without attitude data, and rotated with the known matrix.
-            % -----------------------------------------------------------------------------------------------------
-            %% INPUT
-            % testCase    Active MATLAB unit-test instance.
-            % -----------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % None. Assertions compare rotated target-frame and inertial evaluations.
-            % -----------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 08-12-2026  Pietro Califano, Claude (Opus 5.5)  First implementation.
-            % -----------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % EvalRHS_InertialDynMaxFidelity, EvalJac_InertialDynMaxFidelity, DCM2quatSeq, fitAttQuatChbvPolynmials.
-            % -----------------------------------------------------------------------------------------------------
-
-            strTargetFrame = testCase.buildDynParams();
-            strTargetFrame.strMainData.dSHcoeff = [0, 0; -0.05, 0; 0.01, -0.02; 0.02, 0.015];
-            strTargetFrame.strMainData.ui16MaxSHdegree = uint16(2);
-            strFlags = struct('bIncludeThirdBodies', false, ...
-                              'bIncludeSRP', false, ...
-                              'bIncludeSphericalHarmonics', true);
-
-            % Spin the target about an axis oblique to every inertial and target axis.
-            dSpinVector_IN = 3.0e-4 * [1; -2; 3] / sqrt(14);
-            dCross = @(dVec) [0, -dVec(3), dVec(2); dVec(3), 0, -dVec(1); -dVec(2), dVec(1), 0];
-            dInitialDCM_INfromTF = expm(dCross([0.3; -0.7; 0.4]));
-            dEvalDCM_INfromTF = @(dTime) expm(dTime * dCross(dSpinVector_IN)) * dInitialDCM_INfromTF;
-
-            dTimegrid = 0:200:20000;
-            dDCM_INfromTF = zeros(3, 3, numel(dTimegrid));
-            for idT = 1:numel(dTimegrid)
-                dDCM_INfromTF(:, :, idT) = dEvalDCM_INfromTF(dTimegrid(idT));
-            end
-
-            ui32PolyDeg = uint32(25);
-            dCoefficients = fitAttQuatChbvPolynmials(ui32PolyDeg, ...
-                                                     dTimegrid, ...
-                                                     DCM2quatSeq(dDCM_INfromTF, false), ...
-                                                     dTimegrid(1), ...
-                                                     dTimegrid(end), ...
-                                                     false);
-            strInertial = strTargetFrame;
-            strInertial.strMainData.strAttData = struct('ui32PolyDeg', ui32PolyDeg, ...
-                                                        'dChbvPolycoeffs', dCoefficients, ...
-                                                        'dTimeLowBound', dTimegrid(1), ...
-                                                        'dTimeUpBound', dTimegrid(end));
-
-            dPosition_TF = 2.0 * strTargetFrame.strMainData.dRefRadius * [0.48; -0.6; 0.64];
-            dRefRHS_TF = EvalRHS_InertialDynMaxFidelity(0.0, [dPosition_TF; zeros(3, 1)], strTargetFrame, strFlags);
-            dRefJac_TF = EvalJac_InertialDynMaxFidelity(0.0, [dPosition_TF; zeros(3, 1)], strTargetFrame, strFlags);
-
-            for dTime = [0.0, 3130.0, 11470.0, 20000.0]
-                dRotation = dEvalDCM_INfromTF(dTime);
-                dxState_IN = [dRotation * dPosition_TF; zeros(3, 1)];
-                dRHS = EvalRHS_InertialDynMaxFidelity(dTime, dxState_IN, strInertial, strFlags);
-                dJac = EvalJac_InertialDynMaxFidelity(dTime, dxState_IN, strInertial, strFlags);
-
-                testCase.verifyEqual(dRHS(4:6), dRotation * dRefRHS_TF(4:6), ...
-                    'AbsTol', 1e-8 * norm(dRefRHS_TF(4:6)));
-                testCase.verifyEqual(dJac(4:6, 1:3), dRotation * dRefJac_TF(4:6, 1:3) * dRotation', ...
-                    'AbsTol', 1e-8 * norm(dRefJac_TF(4:6, 1:3)));
-            end
-        end
-
-        function testThirdBodyToggles(testCase)
-            dxState = [1; 0; 0; 0; 0; 0];
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strMainData.dGM = 0.0;
-            strModelConfigFlagsOff = struct('bIncludeThirdBodies', false, 'bIncludeSRP', false, 'bIncludeSphericalHarmonics', false);
-            strModelConfigFlagsOn = struct('bIncludeSunThirdBody', true, ...
-                                'bIncludeEarthThirdBody', true, ...
-                                'bIncludeSRP', false, ...
-                                'bIncludeSphericalHarmonics', false);
-
-            [dxOff, strInfoOff] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strModelConfigFlagsOff);
-            [dxOn, strInfoOn] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strModelConfigFlagsOn);
-
-            testCase.verifyEqual(dxOff(4:6), zeros(3, 1), 'AbsTol', 0.0);
-            testCase.verifyGreaterThan(norm(dxOn(4:6)), 0.0);
-            testCase.verifyEqual(strInfoOff.d3rdBodiesGM, zeros(size(strInfoOff.d3rdBodiesGM)), 'AbsTol', 0.0);
-            testCase.verifyEqual(strInfoOn.d3rdBodiesGM(1:2), [strDynParams.strBody3rdData(1:2).dGM].', 'AbsTol', 0.0);
-        end
-
-        function testCannonballSRPDistanceScalingAndEclipse(testCase)
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strMainData.dGM = 0.0;
-            strDynParams.strBody3rdData(1).dGM = 0.0;
-            strDynParams.strBody3rdData(2).dGM = 0.0;
-            strModelConfigFlags = struct('bIncludeSunThirdBody', false, ...
-                              'bIncludeEarthThirdBody', false, ...
-                              'bIncludeSRP', true, ...
-                              'bIncludeEclipse', false, ...
-                              'bIncludeSphericalHarmonics', false);
-
-            dxNear = EvalRHS_InertialDynMaxFidelity(0.0, [1; 0; 0; 0; 0; 0], strDynParams, strModelConfigFlags);
-            strDynParams.strBody3rdData(1).strOrbitData.dChbvPolycoeffs = testCase.constantChebPosition([21; 0; 0]);
-            dxFar = EvalRHS_InertialDynMaxFidelity(0.0, [1; 0; 0; 0; 0; 0], strDynParams, strModelConfigFlags);
-
-            testCase.verifyEqual(dxNear(4), -8.0, 'AbsTol', 1e-14);
-            testCase.verifyEqual(dxFar(4), -2.0, 'AbsTol', 1e-14);
-
-            strModelConfigFlags.bIncludeEclipse = true;
-            strDynParams.strBody3rdData(1).strOrbitData.dChbvPolycoeffs = testCase.constantChebPosition([10; 0; 0]);
-            [dxEclipse, strInfo] = EvalRHS_InertialDynMaxFidelity(0.0, [-2; 0; 0; 0; 0; 0], strDynParams, strModelConfigFlags);
-
-            testCase.verifyTrue(strInfo.bIsInEclipse);
-            testCase.verifyEqual(dxEclipse(4:6), zeros(3, 1), 'AbsTol', 0.0);
-            testCase.verifyEqual(strInfo.dAccSRP, zeros(3, 1), 'AbsTol', 0.0);
-            testCase.verifyFalse(strInfo.bIsSRPActive);
-        end
-
-        function testLegacyFixedPressureSRPDefaultsWithoutReferenceDistance(testCase)
-            dxState = [1; 0; 0; 0; 0; 0];
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strSRPdata = struct('dP_SRP', 4.0);
-            strModelConfigFlags = struct('bIncludeMainGravity', false, ...
-                                         'bIncludeThirdBodies', false, ...
-                                         'bIncludeSunThirdBody', false, ...
-                                         'bIncludeEarthThirdBody', false, ...
-                                         'bIncludeSRP', true, ...
-                                         'bIncludeEclipse', false, ...
-                                         'bUsePanelSRP', false, ...
-                                         'bIncludeSphericalHarmonics', false, ...
-                                         'bIncludePolyhedronGravity', false);
-
-            [dDxDt, strAccelInfo] = EvalRHS_InertialDynMaxFidelity(0.0, ...
-                dxState, strDynParams, strModelConfigFlags);
-            dDynMatrix = EvalJac_InertialDynMaxFidelity(0.0, ...
-                dxState, strDynParams, strModelConfigFlags, strAccelInfo);
-
-            testCase.verifyEqual(dDxDt(4:6), [-8; 0; 0], 'AbsTol', 1e-14);
-            testCase.verifyEqual(dDynMatrix(4:6, 1:3), diag([0.0, 0.8, 0.8]), ...
-                'AbsTol', 1e-14);
-        end
-
-        function testPanelSRPSelectedOnlyWhenPanelDataExists(testCase)
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strMainData.dGM = 0.0;
-            strDynParams.strBody3rdData(1).dGM = 0.0;
-            strDynParams.strBody3rdData(2).dGM = 0.0;
-            strDynParams.strSRPdata.bRecomputePressureFromDistance = false;
-            strModelConfigFlags = struct('bIncludeSunThirdBody', false, ...
-                              'bIncludeEarthThirdBody', false, ...
-                              'bIncludeSRP', true, ...
-                              'bIncludeEclipse', false, ...
-                              'bUsePanelSRP', true, ...
-                              'bIncludeSphericalHarmonics', false, ...
-                              'bRecomputeSRPpressureFromDistance', true);
-
-            [dxCannonball, strInfoCannonball] = EvalRHS_InertialDynMaxFidelity(0.0, ...
-                [1; 0; 0; 0; 0; 0], strDynParams, strModelConfigFlags);
-            testCase.verifyTrue(strInfoCannonball.bCannonballSRPSelected);
-            testCase.verifyFalse(strInfoCannonball.bPanelSRPSelected);
-            testCase.verifyEqual(strInfoCannonball.dAccSRP, dxCannonball(4:6), 'AbsTol', 0.0);
-
-            strDynParams.strSCdata.strSRPpanelData = struct( ...
-                'dSCquadsArea', 2.0, ...
-                'dDiffSpecQuadsCoeffs', [0.0 0.0], ...
-                'dQuadsNormals_SCB', [1; 0; 0], ...
-                'dQuadsPressCentre_SCB', [0; 0; 0], ...
-                'charLengthUnit', 'm');
-            strDynParams.strSCdata.dA_SRP = 999.0;
-
-            [dxPanel, strInfoPanel] = EvalRHS_InertialDynMaxFidelity(0.0, ...
-                [1; 0; 0; 0; 0; 0], strDynParams, strModelConfigFlags);
-
-            testCase.verifyTrue(strInfoPanel.bPanelSRPSelected);
-            testCase.verifyFalse(strInfoPanel.bCannonballSRPSelected);
-            testCase.verifyEqual(strInfoPanel.dAccSRP, dxPanel(4:6), 'AbsTol', 0.0);
-            testCase.verifyGreaterThan(norm(strInfoPanel.dAccSRP), 0.0);
-            testCase.verifyTrue(strInfoPanel.bIsSRPActive);
-            testCase.verifyEqual(fieldnames(strInfoPanel), fieldnames(strInfoCannonball));
-            testCase.verifyNotEqual(dxPanel(4:6), dxCannonball(4:6));
-        end
-
-        function testPolyhedronGravityMatchesExactEvaluator(testCase)
-            [ui32Faces, dVerts] = testCase.buildCubeMesh();
-            [ui32Edges, dEe, dFf] = ComputePolyhedronFaceEdgeData(ui32Faces, dVerts);
-            [dVolume, ~] = ComputeMeshModelVolumeAndCoM(ui32Faces, dVerts);
-
-            dDensity = 2000.0;
-            dGravConst = 6.67430e-11;
-            dGravParam = dGravConst * dDensity * dVolume;
-
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strMainData.dGM = dGravParam;
-            strDynParams.strMainData.dRefRadius = 1.0;
-            strDynParams.strMainData.dSHcoeff = [];
-            strDynParams.strMainData.ui16MaxSHdegree = uint16(0);
-            strDynParams.strMainData.strPolyhedronGravityData = struct( ...
-                'ui32FaceVertexIds', ui32Faces, ...
-                'dVerticesPos', dVerts, ...
-                'dDensity', dDensity, ...
-                'ui32EdgeVertexIds', ui32Edges, ...
-                'dEdgeDyadics', dEe, ...
-                'dFaceDyadics', dFf, ...
-                'dGravConst', dGravConst, ...
-                'dGravParam', dGravParam);
-
-            strModelConfigFlags = struct('bIncludeThirdBodies', false, ...
-                              'bIncludeSRP', false, ...
-                              'bIncludeSphericalHarmonics', false);
-            dxState = [4.0; 0.3; -0.2; 0.0; 0.0; 0.0];
-
-            [dDxDt, strInfo] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strModelConfigFlags);
-            dAccPolyTotal = EvalPolyhedronGrav(dxState(1:3), ...
-                ui32Faces, dVerts, dDensity, ui32Edges, dEe, dFf, dGravConst);
-            dAccCentral = -dGravParam * dxState(1:3) / norm(dxState(1:3))^3;
-
-            testCase.verifyEqual(dDxDt(4:6), dAccPolyTotal, 'RelTol', 1e-12, 'AbsTol', 1e-18);
-            testCase.verifyEqual(strInfo.dAccPolyhedronPert_IN, dAccPolyTotal - dAccCentral, ...
-                'RelTol', 1e-12, 'AbsTol', 1e-18);
-        end
-
-        function testConflictingGravityModelsAreRejected(testCase)
-            [ui32Faces, dVerts] = testCase.buildCubeMesh();
-            [ui32Edges, dEe, dFf] = ComputePolyhedronFaceEdgeData(ui32Faces, dVerts);
-            [dVolume, ~] = ComputeMeshModelVolumeAndCoM(ui32Faces, dVerts);
-
-            dDensity = 2000.0;
-            dGravConst = 6.67430e-11;
-            dGravParam = dGravConst * dDensity * dVolume;
-
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strMainData.dGM = dGravParam;
-            strDynParams.strMainData.strPolyhedronGravityData = struct( ...
-                'ui32FaceVertexIds', ui32Faces, ...
-                'dVerticesPos', dVerts, ...
-                'dDensity', dDensity, ...
-                'ui32EdgeVertexIds', ui32Edges, ...
-                'dEdgeDyadics', dEe, ...
-                'dFaceDyadics', dFf, ...
-                'dGravConst', dGravConst, ...
-                'dGravParam', dGravParam);
-
-            strModelConfigFlags = struct('bIncludeThirdBodies', false, ...
-                                         'bIncludeSRP', false, ...
-                                         'bIncludeSphericalHarmonics', true, ...
-                                         'bIncludePolyhedronGravity', true);
-            dxState = [4.0; 0.3; -0.2; 0.0; 0.0; 0.0];
-
-            testCase.verifyError(@() EvalRHS_InertialDynMaxFidelity( ...
-                0.0, dxState, strDynParams, strModelConfigFlags), ...
+            strFlags.bIncludePolyhedronGravity = true;
+            self.verifyError(@() fcnEvaluate(strDynParams, strFlags), ...
                 'ResolveInertialDynMaxFidelityConfig:ConflictingGravityModels');
         end
 
-        function testReportsExclusiveSelectedGravityModel(testCase)
-            [ui32Faces, dVerts] = testCase.buildCubeMesh();
-            [ui32Edges, dEe, dFf] = ComputePolyhedronFaceEdgeData(ui32Faces, dVerts);
-            [dVolume, ~] = ComputeMeshModelVolumeAndCoM(ui32Faces, dVerts);
-
-            dDensity = 2000.0;
-            dGravConst = 6.67430e-11;
-            dGravParam = dGravConst * dDensity * dVolume;
-
-            strDynParams = testCase.buildDynParams();
-            strDynParams.strMainData.dGM = dGravParam;
-            strDynParams.strMainData.dSHcoeff(2, 1) = -1.0e-3;
-            strDynParams.strMainData.strPolyhedronGravityData = struct( ...
-                'ui32FaceVertexIds', ui32Faces, ...
-                'dVerticesPos', dVerts, ...
-                'dDensity', dDensity, ...
-                'ui32EdgeVertexIds', ui32Edges, ...
-                'dEdgeDyadics', dEe, ...
-                'dFaceDyadics', dFf, ...
-                'dGravConst', dGravConst, ...
-                'dGravParam', dGravParam);
-
-            strFlags = struct('bIncludeMainGravity', true, ...
-                              'bIncludeThirdBodies', false, ...
-                              'bIncludeSRP', false, ...
-                              'bIncludeSphericalHarmonics', false, ...
-                              'bIncludePolyhedronGravity', false);
-            dxState = [4.0; 0.3; -0.2; 0.0; 0.0; 0.0];
-
-            [~, strInfoCentral] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strFlags);
-
-            strFlags.bIncludeMainGravity = false;
-            [~, strInfoNone] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strFlags);
-
+        function testBodyFixedGravityFollowsTargetAttitude(self)
+            % Fit the attitude of a spinning body and compare with the field rotated by the true attitude.
+            [strTargetFrame, strFlags] = BuildInertialDynTestFixture();
             strFlags.bIncludeMainGravity = true;
             strFlags.bIncludeSphericalHarmonics = true;
-            [~, strInfoSH] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strFlags);
+            dPosition_TF = [0.96; -1.2; 1.28];
+            dReferenceRate = EvalRHS_InertialDynMaxFidelity(0.0, [dPosition_TF; zeros(3, 1)], strTargetFrame, strFlags);
+            dReferenceJac = EvalJac_InertialDynMaxFidelity(0.0, [dPosition_TF; zeros(3, 1)], strTargetFrame, strFlags);
 
-            strFlags.bIncludeSphericalHarmonics = false;
-            strFlags.bIncludePolyhedronGravity = true;
-            [~, strInfoPolyhedron] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strFlags);
+            fcnCross = @(dVec) [0, -dVec(3), dVec(2); dVec(3), 0, -dVec(1); -dVec(2), dVec(1), 0];
+            dSpinCross_IN = fcnCross(3e-4 * [1; -2; 3] / sqrt(14));
+            dInitialDCM_INfromTF = expm(fcnCross([0.3; -0.7; 0.4]));
+            dTimegrid = 0:200:20000;
+            dDCM_INfromTF = zeros(3, 3, numel(dTimegrid));
+            for ui32Time = uint32(1):uint32(numel(dTimegrid))
+                dDCM_INfromTF(:, :, ui32Time) = expm(dTimegrid(ui32Time) * dSpinCross_IN) * dInitialDCM_INfromTF;
+            end
+            strInertial = strTargetFrame;
+            strInertial.strMainData.strAttData = struct( ...
+                'ui32PolyDeg', uint32(25), ...
+                'dChbvPolycoeffs', fitAttQuatChbvPolynmials(uint32(25), dTimegrid, ...
+                    DCM2quatSeq(dDCM_INfromTF, false), dTimegrid(1), dTimegrid(end), false), ...
+                'dTimeLowBound', dTimegrid(1), ...
+                'dTimeUpBound', dTimegrid(end));
 
-            cellAccelInfo = {strInfoNone, strInfoCentral, strInfoSH, strInfoPolyhedron};
-            bHasSelectionDiagnostic = cellfun( ...
-                @(strInfo) isfield(strInfo, 'ui8SelectedGravityModel'), cellAccelInfo);
-            testCase.verifyTrue(all(bHasSelectionDiagnostic), ...
-                'Max-fidelity acceleration diagnostics must report the selected gravity model.');
-
-            if all(bHasSelectionDiagnostic)
-                testCase.verifyEqual(strInfoNone.ui8SelectedGravityModel, uint8(0));
-                testCase.verifyEqual(strInfoCentral.ui8SelectedGravityModel, uint8(1));
-                testCase.verifyEqual(strInfoSH.ui8SelectedGravityModel, uint8(2));
-                testCase.verifyEqual(strInfoPolyhedron.ui8SelectedGravityModel, uint8(3));
-                testCase.verifyEqual(strInfoSH.dAccPolyhedronPert_IN, zeros(3, 1), 'AbsTol', 0.0);
-                testCase.verifyGreaterThan(norm(strInfoSH.dAccNonSphr_IN), 0.0);
-                testCase.verifyEqual(strInfoPolyhedron.dAccNonSphr_IN, zeros(3, 1), 'AbsTol', 0.0);
-                testCase.verifyGreaterThan(norm(strInfoPolyhedron.dAccPolyhedronPert_IN), 0.0);
+            for dTime = [0.0, 3130.0, 20000.0]
+                dRotation = expm(dTime * dSpinCross_IN) * dInitialDCM_INfromTF;
+                dxState = [dRotation * dPosition_TF; zeros(3, 1)];
+                dRate = EvalRHS_InertialDynMaxFidelity(dTime, dxState, strInertial, strFlags);
+                dJacobian = EvalJac_InertialDynMaxFidelity(dTime, dxState, strInertial, strFlags);
+                self.verifyEqual(dRate(4:6), dRotation * dReferenceRate(4:6), 'AbsTol', 1e-9);
+                self.verifyEqual(dJacobian(4:6, 1:3), dRotation * dReferenceJac(4:6, 1:3) * dRotation.', ...
+                    'AbsTol', 1e-8);
             end
         end
-    end
 
-    methods (Access = private)
-        function strDynParams = buildDynParams(testCase)
-            strDynParams = struct();
-            strDynParams.strMainData = struct('dGM', 1.0, ...
-                                              'dRefRadius', 1.0, ...
-                                              'dSHcoeff', zeros(4, 2), ...
-                                              'ui16MaxSHdegree', uint16(2));
-            strDynParams.strBody3rdData(1).dGM = 3.0;
-            strDynParams.strBody3rdData(1).dRefRadius = 696000.0;
-            strDynParams.strBody3rdData(1).strOrbitData = testCase.constantOrbitData([11; 0; 0]);
-            strDynParams.strBody3rdData(2).dGM = 5.0;
-            strDynParams.strBody3rdData(2).dRefRadius = 6378.0;
-            strDynParams.strBody3rdData(2).strOrbitData = testCase.constantOrbitData([0; 13; 0]);
-            strDynParams.strSRPdata = struct('dP_SRP0', 4.0, ...
-                                             'dP_SRP', 4.0, ...
-                                             'dReferenceDistance', 10.0, ...
-                                             'bRecomputePressureFromDistance', true);
-            strDynParams.strSCdata = struct('dReflCoeff', 1.0, ...
-                                            'dSCmass', 1.0, ...
-                                            'dA_SRP', 2.0);
+        function testEachFlagAddsItsBody(self)
+            % Add a third body. The Sun ephemeris is linear in time and is held outside its interval.
+            [strDynParams, strFlags, dxState] = BuildInertialDynTestFixture();
+            strDynParams.strBody3rdData(3) = strDynParams.strBody3rdData(2);
+            strDynParams.strBody3rdData(3).dGM = 700.0;
+            strDynParams.strBody3rdData(3).strOrbitData.dChbvPolycoeffs = [0; 0; 0; 0; 0; 0; -25; 0; 0];
+            cellFlags = {'bIncludeSunThirdBody', 'bIncludeEarthThirdBody', 'bIncludeThirdBodies'};
+            dGravParams = [300.0, 500.0, 700.0];
+            for dTime = [50.0, 170.0]
+                dSunPosition = [20.0; 0.0; 0.0] + min(dTime, 100.0) / 100.0 * [1.0; 2.0; 0.0];
+                dBodies = [dSunPosition, [0; 30; 0], [0; 0; -25]];
+                for ui32Body = uint32(1):uint32(3)
+                    strSelected = strFlags;
+                    strSelected.(cellFlags{ui32Body}) = true;
+                    dRate = EvalRHS_InertialDynMaxFidelity(dTime, dxState, strDynParams, strSelected);
+                    dToBody = dBodies(:, ui32Body) - dxState(1:3);
+                    dExpected = dGravParams(ui32Body) * (dToBody / norm(dToBody)^3 - ...
+                        dBodies(:, ui32Body) / norm(dBodies(:, ui32Body))^3);
+                    self.verifyEqual(dRate(4:6), dExpected, 'AbsTol', 1e-13);
+                end
+            end
         end
 
-        function strOrbitData = constantOrbitData(testCase, dPosition)
-            strOrbitData = struct('ui32PolyDeg', uint32(2), ...
-                                  'dChbvPolycoeffs', testCase.constantChebPosition(dPosition), ...
-                                  'dTimeLowBound', -100.0, ...
-                                  'dTimeUpBound', 100.0);
+        function testCannonballPressureLaws(self)
+            % The Sun is at distance 10, where the pressure is 4 and the acceleration 8. The far point is at 40.
+            % The panel flag alone must not disable the cannonball model when no plate data exist.
+            [strDynParams, strFlags] = BuildInertialDynTestFixture();
+            strDynParams.strSCdata = rmfield(strDynParams.strSCdata, 'strSRPpanelData');
+            strFlags.bIncludeSRP = true;
+            strFlags.bUsePanelSRP = true;
+            strFixedPressure = strDynParams;
+            strFixedPressure.strSRPdata = struct('dP_SRP', 4.0);
+            cellParams = {strDynParams, strFixedPressure};
+            cellJacobians = {diag([-1.6, 0.8, 0.8]), diag([0.0, 0.8, 0.8])};
+            dFarAccel = [-0.5, -8.0];
+            for ui32Law = uint32(1):uint32(2)
+                strFlags.bRecomputeSRPpressureFromDistance = ui32Law == 1;
+                [dRate, strInfo] = EvalRHS_InertialDynMaxFidelity( ...
+                    0.0, [10; 0; 0; 0; 0; 0], cellParams{ui32Law}, strFlags);
+                dJacobian = EvalJac_InertialDynMaxFidelity( ...
+                    0.0, [10; 0; 0; 0; 0; 0], cellParams{ui32Law}, strFlags, strInfo);
+                dFarRate = EvalRHS_InertialDynMaxFidelity( ...
+                    0.0, [-20; 0; 0; 0; 0; 0], cellParams{ui32Law}, strFlags);
+                self.verifyEqual(dRate(4:6), [-8; 0; 0], 'AbsTol', 1e-14);
+                self.verifyEqual(dJacobian(4:6, 1:3), cellJacobians{ui32Law}, 'AbsTol', 1e-14);
+                self.verifyEqual(dFarRate(4:6), [dFarAccel(ui32Law); 0; 0], 'AbsTol', 1e-14);
+                self.verifyTrue(strInfo.bCannonballSRPSelected);
+            end
         end
 
-        function dCoeffs = constantChebPosition(~, dPosition)
-            dCoeffs = [dPosition(1); 0; 0; ...
-                       dPosition(2); 0; 0; ...
-                       dPosition(3); 0; 0];
+        function testEclipseRemovesSolarPressure(self)
+            % The spacecraft is behind the body as seen from the Sun.
+            [strDynParams, strFlags] = BuildInertialDynTestFixture();
+            strFlags.bIncludeSRP = true;
+            dxState = [-2; 0; 0; 0; 0; 0];
+            for bIncludeEclipse = [false, true]
+                strFlags.bIncludeEclipse = bIncludeEclipse;
+                [dRate, strInfo] = EvalRHS_InertialDynMaxFidelity(0.0, dxState, strDynParams, strFlags);
+                dJacobian = EvalJac_InertialDynMaxFidelity(0.0, dxState, strDynParams, strFlags, strInfo);
+                self.verifyEqual(dRate(4:6), [-800 / 22^2 * double(~bIncludeEclipse); 0; 0], 'AbsTol', 1e-14);
+                self.verifyEqual(any(dJacobian(4:6, 1:3), 'all'), ~bIncludeEclipse);
+                self.verifyEqual([strInfo.bIsInEclipse, strInfo.bIsSRPActive], [bIncludeEclipse, ~bIncludeEclipse]);
+            end
         end
 
-        function [ui32Faces, dVerts] = buildCubeMesh(~)
-            dVerts = [-1 -1 -1; ...
-                       1 -1 -1; ...
-                       1  1 -1; ...
-                      -1  1 -1; ...
-                      -1 -1  1; ...
-                       1 -1  1; ...
-                       1  1  1; ...
-                      -1  1  1];
-
-            ui32Faces = uint32([1 4 3; ...
-                                1 3 2; ...
-                                5 6 7; ...
-                                5 7 8; ...
-                                2 7 6; ...
-                                2 3 7; ...
-                                1 5 8; ...
-                                1 8 4; ...
-                                4 7 3; ...
-                                4 8 7; ...
-                                1 2 6; ...
-                                1 6 5]);
+        function testJacobianOfAllModels(self, charFieldModel)
+            % Rotate the target by 0.7 rad about [1; 2; 2] / 3 so that the field frame differs from inertial.
+            [strDynParams, strFlags, dxState] = BuildInertialDynTestFixture();
+            strDynParams.strMainData.strAttData = struct( ...
+                'ui32PolyDeg', uint32(2), ...
+                'dChbvPolycoeffs', kron([cos(0.35); sin(0.35) * [1; 2; 2] / 3], [1; 0; 0]), ...
+                'dTimeLowBound', -100.0, ...
+                'dTimeUpBound', 100.0);
+            strFlags.bIncludeMainGravity = true;
+            strFlags.bIncludeSphericalHarmonics = strcmp(charFieldModel, 'harmonics');
+            strFlags.bIncludePolyhedronGravity = strcmp(charFieldModel, 'polyhedron');
+            strFlags.bIncludeSunThirdBody = true;
+            strFlags.bIncludeEarthThirdBody = true;
+            strFlags.bIncludeSRP = true;
+            strFlags.bIncludeEclipse = true;
+            strFlags.bIncludeStochasticAcceleration = true;
+            dxState(1:3) = 0.4 * dxState(1:3);
+            [~, strInfo] = EvalRHS_InertialDynMaxFidelity(0.5, dxState, strDynParams, strFlags);
+            dJacobian = EvalJac_InertialDynMaxFidelity(0.5, dxState, strDynParams, strFlags, strInfo);
+            dJacobianFD = ComputeFiniteDiffJacobian( ...
+                @(dxTmp) EvalRHS_InertialDynMaxFidelity(0.5, dxTmp, strDynParams, strFlags), dxState, 1e-5);
+            self.verifyEqual(dJacobian, dJacobianFD, 'AbsTol', 1e-8);
         end
     end
 end

@@ -3,9 +3,8 @@ function objTests = testCameraShotNoiseBackends()
 % objTests = testCameraShotNoiseBackends()
 % -------------------------------------------------------------------------------------------------
 %% DESCRIPTION
-% Verify explicit shot-sampler selection, caller-owned randomness and unchanged camera
-% effect order. Accelerated cases require their independently built MEX modules; run
-% the suite with both modules on the path to qualify an accelerated installation.
+% Verify the counts of each shot sampler, its dependence on the caller's random stream and the
+% errors for a missing MEX. The accelerated cases need their separately built MEX modules on the path.
 % -------------------------------------------------------------------------------------------------
 %% INPUT
 % None.
@@ -16,9 +15,10 @@ function objTests = testCameraShotNoiseBackends()
 %% CHANGELOG
 % 19-10-2026  Pietro Califano     Cover reusable MATLAB, CPU MEX and CUDA shot sampling.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check count statistics and the exposure key on every backend.
 % -------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
-% SampleCameraShotCharge, ApplyCameraImageErrors, SImageErrorsPipelineSettings.
+% SampleCameraShotCharge.
 % -------------------------------------------------------------------------------------------------
 objTests = functiontests(localfunctions);
 end
@@ -29,60 +29,23 @@ strOriginalRng = rng;
 objTestCase.addTeardown(@() rng(strOriginalRng));
 end
 
-function testMatlabBackendPreservesOriginalPoissonSequence(objTestCase)
-% The matlab backend draws the same poissrnd sequence and returns no exposure key.
-dExpectations = reshape(linspace(0, 6300, 120), 10, 12);
-rng(731, 'twister');
-dExpected = poissrnd(dExpectations);
-strExpectedRng = rng;
-rng(731, 'twister');
-[dActual, ui64ExposureSeed] = SampleCameraShotCharge(dExpectations, "matlab");
-verifyEqual(objTestCase, dActual, dExpected);
-verifyEqual(objTestCase, rng, strExpectedRng);
+function testMatlabBackend(objTestCase)
+[~, ui64ExposureSeed] = VerifyBackend_(objTestCase, "matlab");
 verifyEqual(objTestCase, ui64ExposureSeed, uint64(0));
 end
 
-function testDisabledShotEffectConsumesNoBackendRandomness(objTestCase)
-% With shot noise off, no backend changes the image or the RNG state, even without its MEX.
-ui8Input = uint8(reshape(0:119, 10, 12));
-for charBackend = ["matlab", "cpu_mex", "cuda"]
-    objSettings = SImageErrorsPipelineSettings('charShotNoiseBackend', charBackend);
-    strExpectedRng = rng;
-    [ui8Actual, fSignedSignal] = ApplyCameraImageErrors(ui8Input, objSettings);
-    verifyEqual(objTestCase, ui8Actual, ui8Input);
-    verifyEqual(objTestCase, fSignedSignal, single(double(ui8Input)/255));
-    verifyEqual(objTestCase, rng, strExpectedRng);
-end
-end
-
-function testCpuMexRepeatsAfterCallerRngReset(objTestCase)
-% Resetting the caller RNG repeats the cpu_mex exposure and the following RNG state.
+function testCpuMexBackend(objTestCase)
 assumeEqual(objTestCase, exist('DrawPoissonCountsCpu_mex', 'file'), 3, ...
-    'Build the maintained CPU fallback before qualifying this backend.');
-VerifyBackendReplay_(objTestCase, "cpu_mex");
+    'Needs DrawPoissonCountsCpu_mex. Build it with BuildMexTargets_CameraPoisson.');
+[~, ui64ExposureSeed] = VerifyBackend_(objTestCase, "cpu_mex");
+verifyEqual(objTestCase, ui64ExposureSeed, uint64(0));
 end
 
-function testCudaRepeatsAfterCallerRngReset(objTestCase)
-% Resetting the caller RNG repeats the cuda exposure and the following RNG state.
+function testCudaBackendAndExposureKey(objTestCase)
+% The returned key alone reproduces the exposure.
 RequireCudaMex_(objTestCase);
-VerifyBackendReplay_(objTestCase, "cuda");
-end
-
-function testCudaKeyUsesOnlyCallerRandomState(objTestCase)
-% The cuda exposure key comes from two uint32 draws of the caller RNG and nothing else.
-RequireCudaMex_(objTestCase);
-dExpectations = 100*ones(17, 19);
-rng(1905, 'twister');
-ui32SeedWords = randi([0, double(intmax('uint32'))], 1, 2, 'uint32');
-ui64ExpectedSeed = bitor(bitshift(uint64(ui32SeedWords(1)), 32), uint64(ui32SeedWords(2)));
-strExpectedRng = rng;
-dExpected = DrawPoissonCountsCuda_mex(dExpectations, ui64ExpectedSeed, uint32(0));
-verifyEqual(objTestCase, rng, strExpectedRng);
-rng(1905, 'twister');
-[dActual, ui64ActualSeed] = SampleCameraShotCharge(dExpectations, "cuda");
-verifyEqual(objTestCase, dActual, dExpected);
-verifyEqual(objTestCase, ui64ActualSeed, ui64ExpectedSeed);
-verifyEqual(objTestCase, rng, strExpectedRng);
+[dCounts, ui64ExposureSeed, dExpectations] = VerifyBackend_(objTestCase, "cuda");
+verifyEqual(objTestCase, DrawPoissonCountsCuda_mex(dExpectations, ui64ExposureSeed, uint32(0)), dCounts);
 end
 
 function testCudaChunkingAndCallOrderPreservePixelIdentity(objTestCase)
@@ -100,51 +63,36 @@ dChunks(138:end) = DrawPoissonCountsCuda_mex(dExpectations(138:end), ...
 verifyEqual(objTestCase, dChunks, dReference);
 end
 
-function testCudaRetainsBlurShotReadNoiseOrderAndSignedReadout(objTestCase)
-% The cuda backend keeps the blur, shot, read-noise order and the unclipped signed signal.
-RequireCudaMex_(objTestCase);
-dInput = reshape(linspace(0, 255, 2048), 32, 64);
-dGain = 6300/255;
-objSettings = SImageErrorsPipelineSettings('charShotNoiseBackend', "cuda", ...
-                                           'charOutputDataType', "double", ...
-                                           'bAddShotNoise', true, ...
-                                           'dSigmaGenericBlur', 0.4, ...
-                                           'dGenericBlurFilterSize', int32(3), ...
-                                           'dGainElectronsPerDN', dGain, ...
-                                           'dSigmaDigitNumRelGenericWN', 3.5/255);
-
-% Reproduce the public ordering without clipping shot excursions before read noise.
-rng(918, 'twister');
-dBlurred = imgaussfilt(dInput, 0.4, 'FilterSize', int32(3));
-dShot = SampleCameraShotCharge(dBlurred*dGain, "cuda")/dGain;
-dCombined = dShot + 3.5*randn(size(dInput));
-strExpectedRng = rng;
-rng(918, 'twister');
-[dActual, fSignedSignal, dReadSigma, dLevels] = ApplyCameraImageErrors(dInput, objSettings);
-verifyEqual(objTestCase, dActual, max(0, min(dCombined, 255)), 'AbsTol', 0);
-verifyEqual(objTestCase, fSignedSignal, single(dCombined/255), 'AbsTol', 0);
-verifyEqual(objTestCase, dReadSigma, 3.5/255);
-verifyEqual(objTestCase, dLevels, 255);
-verifyEqual(objTestCase, rng, strExpectedRng);
-verifyTrue(objTestCase, any(fSignedSignal < 0 | fSignedSignal > 1, 'all'));
+function testMissingMexIsReported(objTestCase)
+% An accelerated backend without its MEX fails and does not fall back to another sampler.
+bBuilt = [exist('DrawPoissonCountsCpu_mex', 'file'), exist('DrawPoissonCountsCuda_mex', 'file')] == 3;
+assumeFalse(objTestCase, any(bBuilt), 'Needs a path without the shot-noise MEX modules.');
+verifyError(objTestCase, @() SampleCameraShotCharge(1, "cpu_mex"), 'SampleCameraShotCharge:MissingCpuMex');
+verifyError(objTestCase, @() SampleCameraShotCharge(1, "cuda"), 'SampleCameraShotCharge:MissingCudaMex');
 end
 
-function VerifyBackendReplay_(objTestCase, charBackend)
-% Preserve both the exposure and the caller's subsequent stream on a fixed backend.
-dExpectations = reshape(linspace(0, 6300, 2048), 32, 64);
+function [dCounts, ui64ExposureSeed, dExpectations] = VerifyBackend_(objTestCase, charBackend)
+% Check integer counts with Poisson mean and variance for 0, 4 and 6300 electrons. The same caller stream
+% repeats the exposure and the stream after it. The next exposure differs.
+dExpectations = repmat([0, 4, 6300], 20000, 1);
 rng(8417, 'twister');
-[dFirst, ui64FirstSeed] = SampleCameraShotCharge(dExpectations, charBackend);
+[dCounts, ui64ExposureSeed] = SampleCameraShotCharge(dExpectations, charBackend);
 strFirstRng = rng;
+dNextCounts = SampleCameraShotCharge(dExpectations, charBackend);
 rng(8417, 'twister');
-[dSecond, ui64SecondSeed] = SampleCameraShotCharge(dExpectations, charBackend);
-verifyEqual(objTestCase, dFirst, dSecond);
-verifyEqual(objTestCase, ui64FirstSeed, ui64SecondSeed);
+[dRepeated, ui64RepeatedSeed] = SampleCameraShotCharge(dExpectations, charBackend);
+
+verifyEqual(objTestCase, dCounts, floor(dCounts));
+verifyEqual(objTestCase, mean(dCounts), [0, 4, 6300], 'AbsTol', [0, 0.06, 2.5]);
+verifyEqual(objTestCase, var(dCounts), [0, 4, 6300], 'AbsTol', [0, 0.2, 280]);
+verifyEqual(objTestCase, dRepeated, dCounts);
+verifyEqual(objTestCase, ui64RepeatedSeed, ui64ExposureSeed);
 verifyEqual(objTestCase, rng, strFirstRng);
-verifyTrue(objTestCase, all(dFirst >= 0 & dFirst == floor(dFirst), 'all'));
+verifyNotEqual(objTestCase, dNextCounts(:, 3), dCounts(:, 3));
 end
 
 function RequireCudaMex_(objTestCase)
 % Skip the test when the cuda MEX is not on the path.
 assumeEqual(objTestCase, exist('DrawPoissonCountsCuda_mex', 'file'), 3, ...
-    'Build the standalone Spectra image_noise component before qualifying CUDA.');
+    'Needs DrawPoissonCountsCuda_mex from the Spectra-RT image_noise component.');
 end

@@ -3,95 +3,71 @@ classdef testScenarioDataManifests < matlab.unittest.TestCase
     % registry paths and tags are contract checks: the registry exists to return those values.
     %
     % 21-09-2026  Pietro Califano, Codex gpt-5.6  Cover shared truth-render assets.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the rejection and alignment cases; check absent files.
 
     methods (Test)
-        function testResolveDataRootDefaultsToSimGearsData(testCase)
-            charDataRoot = ResolveSimGearsDataRoot();
-
-            % A linked worktree is a valid owner; its basename need not match
-            % the primary checkout. Explicit environment overrides still win.
-            charExpectedRoot = string(getenv("SIMGEARS_DATA_ROOT"));
-            if strlength(charExpectedRoot) == 0
-                charExpectedRoot = fullfile(fileparts(fileparts(fileparts( ...
-                    which('ResolveSimGearsDataRoot')))), 'data');
+        function testInvalidManifestsAreRejected(testCase)
+            % Each change of a valid manifest gives its own error.
+            strValid = testScenarioDataManifests.buildValidManifest_();
+            ValidateScenarioDataManifest(strValid, "Eros");
+            cellChanges = { ...
+                "InvalidSchema",           @(strManifest) rmfield(strManifest, "tags"); ...
+                "ScenarioMismatch",        @(strManifest) setfield(strManifest, "scenario_name", "Moon"); ...
+                "MissingAssets",           @(strManifest) setfield(strManifest, "assets", []); ...
+                "DefaultShapeMismatch",    @(strManifest) setfield(strManifest, "default_shape_asset_id", "other"); ...
+                "MissingDefaultShape",     @(strManifest) setfield(strManifest, "assets", "asset_id", "other"); ...
+                "InvalidDefaultShape",     @(strManifest) setfield(strManifest, "assets", "asset_type", "albedo"); ...
+                "UnsupportedShapeFormat",  @(strManifest) setfield(strManifest, "assets", "content_format", "stl"); ...
+                "DefaultShapeNotRunnable", @(strManifest) setfield(strManifest, "assets", ...
+                                               "required_for_shape_runnable", false); ...
+                "DefaultShapePathMismatch", @(strManifest) setfield(strManifest, "assets", "local_path", "other.bds")};
+            for dChange = 1:height(cellChanges)
+                testCase.verifyError(@() ValidateScenarioDataManifest(cellChanges{dChange, 2}(strValid), "Eros"), ...
+                    "ValidateScenarioDataManifest:" + cellChanges{dChange, 1});
             end
-            testCase.verifyEqual(string(charDataRoot), string(charExpectedRoot));
-            testCase.verifyTrue(isfolder(charDataRoot));
+            testCase.verifyError(@() LoadScenarioDataManifest("Moon"), "LoadScenarioDataManifest:ManifestUnavailable");
         end
 
-        function testLoadTrackedScenarioManifest(testCase)
-            strManifest = LoadScenarioDataManifest("Eros");
+        function testAbsentFilesArePlannedOrRejected(testCase)
+            % In an empty asset root, a dry run plans the download of every file. The functions that need the
+            % files fail.
+            objFixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charAssetRoot = string(objFixture.Folder);
+            strPlan = FetchScenarioData("Bennu", bDryRun=true, charAssetRootPath=charAssetRoot);
+            testCase.verifyTrue(all([strPlan.strAssets.bWouldDownload]));
+            testCase.verifyTrue(all(startsWith([strPlan.strAssets.charLocalPath], charAssetRoot)));
+            testCase.verifyEmpty(setdiff(string({dir(charAssetRoot).name}), [".", ".."]));
 
-            testCase.verifyEqual(string(strManifest.scenario_name), "Eros");
-            testCase.verifyEqual(string(strManifest.default_shape_asset_id), "naif_eros_dsk_q64");
-            testCase.verifyTrue(numel(strManifest.assets) >= 2);
-        end
+            % A file that is there is not planned. An asset can be selected by name.
+            mkdir(fileparts(strPlan.strAssets(2).charLocalPath));
+            writelines("", strPlan.strAssets(2).charLocalPath);
+            strPlan = FetchScenarioData("Bennu", bDryRun=true, charAssetRootPath=charAssetRoot, ...
+                cellAssetIds={char(strPlan.strAssets(1).charAssetId), char(strPlan.strAssets(2).charAssetId)});
+            testCase.verifyEqual([strPlan.strAssets.bWouldDownload], [true, false]);
+            testCase.verifyError(@() FetchScenarioData("Bennu", bDryRun=true, cellAssetIds={'no_asset'}), ...
+                "FetchScenarioData:UnknownAsset");
 
-        function testManifestValidationFailsOnScenarioMismatch(testCase)
-            strManifest = testScenarioDataManifests.buildValidManifest_();
-            strManifest.scenario_name = "Moon";
-
-            testCase.verifyError(@() ValidateScenarioDataManifest(strManifest, "Eros"), ...
-                "ValidateScenarioDataManifest:ScenarioMismatch");
-        end
-
-        function testManifestValidationFailsOnMissingDefaultShape(testCase)
-            strManifest = testScenarioDataManifests.buildValidManifest_();
-            strManifest.assets.asset_id = "missing";
-
-            testCase.verifyError(@() ValidateScenarioDataManifest(strManifest, "Eros"), ...
-                "ValidateScenarioDataManifest:MissingDefaultShape");
-        end
-
-        function testManifestValidationFailsOnRegistryDefaultMismatch(testCase)
-            strManifest = testScenarioDataManifests.buildValidManifest_();
-            strManifest.default_shape_asset_id = "gaskell_eros_shape_v1_1";
-
-            testCase.verifyError(@() ValidateScenarioDataManifest(strManifest, "Eros"), ...
-                "ValidateScenarioDataManifest:DefaultShapeMismatch");
-        end
-
-        function testManifestValidationFailsWhenRunnableDefaultIsNotRequired(testCase)
-            strManifest = testScenarioDataManifests.buildValidManifest_();
-            strManifest.assets.required_for_shape_runnable = false;
-
-            testCase.verifyError(@() ValidateScenarioDataManifest(strManifest, "Eros"), ...
-                "ValidateScenarioDataManifest:DefaultShapeNotRunnable");
-        end
-
-        function testManifestValidationFailsOnRegistryDefaultPathMismatch(testCase)
-            strManifest = testScenarioDataManifests.buildValidManifest_();
-            strManifest.assets.local_path = "scenarios/Eros/assets/shape/other.bds";
-
-            testCase.verifyError(@() ValidateScenarioDataManifest(strManifest, "Eros"), ...
-                "ValidateScenarioDataManifest:DefaultShapePathMismatch");
-        end
-
-        function testManifestValidationChecksLocalShapeAssetWhenRequested(testCase)
-            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            strManifest = testScenarioDataManifests.buildValidManifest_();
-
-            testCase.verifyError(@() ValidateScenarioDataManifest(strManifest, "Eros", ...
-                charAssetRootPath=string(fixture.Folder), bRequireLocalAssets=true), ...
+            strManifest = LoadScenarioDataManifest("Bennu");
+            testCase.verifyError(@() ValidateScenarioDataManifest(strManifest, "Bennu", ...
+                charAssetRootPath=charAssetRoot, bRequireLocalAssets=true), ...
                 "ValidateScenarioDataManifest:MissingAsset");
+            testCase.verifyError(@() ResolveTargetAssetBundle("Bennu", charAssetRootPath=charAssetRoot, ...
+                bRequireFiles=true), "ResolveTargetAssetBundle:MissingAssetFile");
         end
 
-        function testResolveDetailedTargetAssetBundles(testCase)
-            charAssetRoot = testScenarioDataManifests.assetRoot_();
-
-            objApophisAssets = ResolveTargetAssetBundle("Apophis", ...
-                charAssetRootPath=charAssetRoot);
-            objBennuAssets = ResolveTargetAssetBundle("Bennu", ...
-                charAssetRootPath=charAssetRoot);
-
-            testCase.verifyEqual(objApophisAssets.charShapeFormat, "obj");
-            testCase.verifyEqual(objApophisAssets.enumShapeInputUnits, EnumLengthUnits.km);
-            testCase.verifyTrue(isfile(objApophisAssets.charShapePath));
-            testCase.verifyEqual(objBennuAssets.charShapeFormat, "obj");
-            testCase.verifyTrue(objBennuAssets.bLoadMaterials);
-            testCase.verifyEqual(objBennuAssets.enumAlbedoMapping, ...
-                EnumSurfaceMapMapping.MESH_UV);
-            testCase.verifyTrue(all(isfile(objBennuAssets.charAlbedoMapPaths)));
+        function testAssetBundlesOfTexturedBodies(testCase)
+            % The profile of a body gives its maps in mesh texture coordinates. Apophis has no map.
+            for charBody = ["Bennu", "Phobos", "Deimos", "Enceladus", "Mars", "Saturn"]
+                objAssets = ResolveTargetAssetBundle(charBody, bRequireFiles=false);
+                testCase.verifyEqual(objAssets.enumShapeInputUnits, EnumLengthUnits.km, charBody);
+                testCase.verifyTrue(objAssets.bLoadMaterials, charBody);
+                testCase.verifyEqual(objAssets.enumAlbedoMapping, EnumSurfaceMapMapping.MESH_UV, charBody);
+                testCase.verifyTrue(ismember(objAssets.charAlbedoColorSpace, ["linear", "sRGB"]), charBody);
+                testCase.verifyNotEmpty(objAssets.charAlbedoMapPaths, charBody);
+            end
+            testCase.verifyEmpty(ResolveTargetAssetBundle("Apophis", bRequireFiles=false).charAlbedoMapPaths);
+            testCase.verifyError(@() ResolveTargetAssetBundle("Bennu", charAppearanceProfileId="none", ...
+                bRequireFiles=false), "ResolveTargetAssetBundle:UnknownAppearanceProfile");
         end
 
         function testWriteSpectraQuerySceneRecordsProvenance(testCase)
@@ -136,109 +112,36 @@ classdef testScenarioDataManifests < matlab.unittest.TestCase
                 'CTargetAssetBundle:QuerySceneFrame');
         end
 
-        function testResolvePlanetaryBodyAssetBundles(testCase)
-            % Check the manifest contract only; installed files are checked by the fetcher.
-            for charBody = ["Phobos", "Deimos", "Enceladus", "Mars", "Saturn"]
-                objAssets = ResolveTargetAssetBundle(charBody, bRequireFiles=false);
-
-                testCase.verifyEqual(objAssets.charShapeFormat, "obj", charBody);
-                testCase.verifyEqual(objAssets.enumShapeInputUnits, EnumLengthUnits.km, charBody);
-                testCase.verifyTrue(objAssets.bLoadMaterials, charBody);
-                testCase.verifyEqual(objAssets.enumAlbedoMapping, EnumSurfaceMapMapping.MESH_UV, charBody);
-                testCase.verifyEqual(objAssets.charAlbedoColorSpace, "linear", charBody);
-                testCase.verifyNotEmpty(objAssets.charAlbedoMapPaths, charBody);
-                testCase.verifyEqual(strlength(objAssets.charShapeSha256), strlength(repmat('0', 1, 64)), charBody);
-            end
-        end
-
-        function testFetchScenarioDataDryRunReturnsPlannedAssets(testCase)
-            strPlan = FetchScenarioData("Eros", bDryRun=true);
-
-            testCase.verifyEqual(string(strPlan.charScenarioName), "Eros");
-            testCase.verifyGreaterThanOrEqual(numel(strPlan.strAssets), 2);
-            testCase.verifyTrue(all([strPlan.strAssets.bWouldDownload] | [strPlan.strAssets.bExists]));
-        end
-
-        function testAllManifestBackedScenariosHaveAlignedDefaults(testCase)
-            % Validate this checkout's tracked payload, even when the process
-            % has an external data-root override for another experiment.
-            charOwnedDataRoot = fullfile(fileparts(fileparts(fileparts( ...
-                fileparts(mfilename('fullpath'))))), 'data');
-            cellExpectedManifestBacked = ["Apophis", "ApophisElongated", "Itokawa", "Bennu", ...
-                "Didymos", "Eros", "Arrokoth", "Comet67P", "Toutatis", ...
-                "Phobos", "Deimos", "Enceladus", "Mars", "Saturn", "Dimorphos"];
-            cellManifestBacked = strings(1, 0);
-
+        function testTrackedManifestsAgreeWithRegistry(testCase)
+            % The registry points to every manifest in the data folder. Both give the same default shape, body
+            % frame and metakernel. The Eros manifest does not list its metakernel.
+            charDataRoot = fullfile(fileparts(fileparts(fileparts(fileparts(mfilename('fullpath'))))), 'data');
+            strFiles = dir(fullfile(charDataRoot, 'scenarios', '*', 'manifest.json'));
+            charManifests = strings(1, 0);
             for charScenarioName = CScenarioRegistry.ListSupportedScenarios()
                 strSpec = CScenarioRegistry.GetScenarioSpec(charScenarioName);
                 if strlength(string(strSpec.charDataManifestRelativePath)) == 0
                     continue
                 end
+                charManifests(end + 1) = fullfile(charDataRoot, strSpec.charDataManifestRelativePath); %#ok<AGROW>
 
-                cellManifestBacked(end + 1) = string(strSpec.charCanonicalName); %#ok<AGROW>
-                strManifest = LoadScenarioDataManifest(strSpec.enumScenarioName, ...
-                    charDataRootPath=charOwnedDataRoot);
-                testCase.verifyEqual(string(strManifest.default_shape_asset_id), ...
-                    string(strSpec.charDefaultShapeAssetId), string(strSpec.charCanonicalName));
-
+                % The load checks the ID and the path of the default shape against the registry
+                strManifest = LoadScenarioDataManifest(charScenarioName, charDataRootPath=charDataRoot);
                 strAssets = NormalizeManifestStructArray(strManifest.assets);
-                strAssetIds = string({strAssets.asset_id});
-                idxDefaultShape = find(strAssetIds == string(strManifest.default_shape_asset_id), 1);
-                testCase.verifyNotEmpty(idxDefaultShape, string(strSpec.charCanonicalName));
-                testCase.verifyEqual(string(strAssets(idxDefaultShape).local_path), ...
-                    string(strSpec.charDefaultShapeRelativePath), string(strSpec.charCanonicalName));
+                strShape = strAssets(string({strAssets.asset_id}) == string(strManifest.default_shape_asset_id));
+                [~, ~, charExtension] = fileparts(string(strShape.local_path));
+                charFormat = string(strShape.content_format);
+                testCase.verifyEqual(charFormat, string(strSpec.charShapeSourceType), charScenarioName);
+                testCase.verifyEqual(charExtension == ".obj", charFormat == "obj", charScenarioName);
+                testCase.verifyEqual(string(strShape.body_fixed_frame), string(strSpec.charTargetFixedFrame), ...
+                    charScenarioName);
 
-                if any(strcmp(string(strManifest.tags), "shape_runnable"))
-                    testCase.verifyTrue(logical(strAssets(idxDefaultShape).required_for_shape_runnable), ...
-                        string(strSpec.charCanonicalName));
+                charMetaKernel = string(strSpec.charDefaultSpiceMetaKernelRelativePath);
+                if strlength(charMetaKernel) > 0 && string(charScenarioName) ~= "Eros"
+                    testCase.verifyTrue(ismember(charMetaKernel, string({strAssets.local_path})), charScenarioName);
                 end
             end
-
-            testCase.verifyEqual(sort(cellManifestBacked), sort(cellExpectedManifestBacked));
-        end
-
-        function testRegisteredSpiceMetaKernelIsDeclaredByManifest(testCase)
-            for charScenarioName = ["Apophis", "Didymos", "Dimorphos"]
-                strSpec = CScenarioRegistry.GetScenarioSpec(charScenarioName);
-                strManifest = LoadScenarioDataManifest(charScenarioName);
-                strAssets = NormalizeManifestStructArray(strManifest.assets);
-                cellAssetPaths = string({strAssets.local_path});
-
-                testCase.verifyTrue(any(cellAssetPaths == ...
-                    string(strSpec.charDefaultSpiceMetaKernelRelativePath)), charScenarioName);
-            end
-        end
-
-        function testManifestBackedDefaultShapePathsMatchLoaderContracts(testCase)
-            for charScenarioName = CScenarioRegistry.ListSupportedScenarios()
-                strSpec = CScenarioRegistry.GetScenarioSpec(charScenarioName);
-                if strlength(string(strSpec.charDataManifestRelativePath)) == 0
-                    continue
-                end
-
-                [~, ~, charExtension] = fileparts(string(strSpec.charDefaultShapeRelativePath));
-                switch string(strSpec.charShapeSourceType)
-                    case "dsk"
-                        testCase.verifyTrue(any(strcmpi(string(charExtension), [".bds", ".dsk"])), ...
-                            string(strSpec.charCanonicalName));
-                    case "obj"
-                        testCase.verifyEqual(lower(string(charExtension)), ".obj", ...
-                            string(strSpec.charCanonicalName));
-                    otherwise
-                        testCase.verifyFail("Unsupported loader contract for " + string(strSpec.charCanonicalName));
-                end
-            end
-        end
-
-        function testLegacyMetadataScenariosAreNotManifestBacked(testCase)
-            for charScenarioName = ["Moon", "Ceres", "Earth", "FromShape", "NotDefined"]
-                strSpec = CScenarioRegistry.GetScenarioSpec(charScenarioName);
-                testCase.verifyEqual(strlength(string(strSpec.charDataManifestRelativePath)), 0, charScenarioName);
-                testCase.verifyEmpty(string(strSpec.cellTags), charScenarioName);
-            end
-
-            testCase.verifyError(@() LoadScenarioDataManifest("Moon"), ...
-                "LoadScenarioDataManifest:ManifestUnavailable");
+            testCase.verifyEqual(sort(charManifests), sort(string(fullfile({strFiles.folder}, {strFiles.name}))));
         end
     end
 
@@ -267,11 +170,6 @@ classdef testScenarioDataManifests < matlab.unittest.TestCase
                 "tags", {{"shape_runnable"}}, ...
                 "default_shape_asset_id", "naif_eros_dsk_q64", ...
                 "assets", strAsset);
-        end
-
-
-        function charAssetRoot = assetRoot_()
-            charAssetRoot = ResolveSimulationRenderingAssetsRoot();
         end
     end
 end

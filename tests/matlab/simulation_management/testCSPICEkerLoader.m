@@ -7,47 +7,59 @@ classdef testCSPICEkerLoader < matlab.unittest.TestCase
     % 03-08-2026  Pietro Califano, Codex     Add SimulationGears-owned Apophis metakernel coverage.
     % 14-11-2026  Pietro Califano, Claude Opus 5.5  Route Didymos and Dimorphos to the asset root; check the
     %                                             installed Hera kernels against Kepler's third law.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the routing cases; check which file was loaded,
+    %                                             the given folder and the errors.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % CSPICEkerLoader, MICE
     % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
-        function testErosUsesIsolatedExternalAssetRoot(testCase)
-            % The existing registry route needs no production asset replacement or legacy scenario switch.
-            testCase.assumeNotEmpty(which('cspice_furnsh'), 'MICE is required.');
+        function testBodiesLoadTheirOwnMetaKernel(testCase)
+            % Each body loads the metakernel in its folder under the asset root and drops the previous
+            % kernels. The working folder stays, and the folder of the first argument is not used.
+            testCase.assumeNotEmpty(which('cspice_furnsh'), 'Needs the MICE toolbox on the path.');
             testCase.addTeardown(@cspice_kclear);
             objFixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charMetaFolder = fullfile(objFixture.Folder, 'assets', 'bodies', 'eros', 'spice', 'mk');
-            mkdir(charMetaFolder);
-            testCSPICEkerLoader.WriteMinimalMetaKernel_(fullfile(charMetaFolder, 'metakernel.mk'));
             charOriginalAssetRoot = getenv('SPECTRA_RT_RENDERING_DATA');
             testCase.addTeardown(@setenv, 'SPECTRA_RT_RENDERING_DATA', charOriginalAssetRoot);
             setenv('SPECTRA_RT_RENDERING_DATA', objFixture.Folder);
-            objLoader = CSPICEkerLoader(fullfile(objFixture.Folder, 'absent_legacy_root'), ...
-                EnumScenarioName.Eros, false); %#ok<NASGU>
-            testCase.verifyGreaterThanOrEqual(cspice_ktotal('META'), int32(1));
-            cspice_kclear();
+            charFolder = pwd;
+
+            charBodies = ["Apophis", "Eros", "Phobos", "Deimos", "Enceladus", "Mars", "Saturn", "Didymos", "Dimorphos"];
+            for dBody = 1:numel(charBodies)
+                testCSPICEkerLoader.WriteMinimalMetaKernel_(fullfile(objFixture.Folder, 'assets', 'bodies', ...
+                    lower(charBodies(dBody)), 'spice', 'mk'), dBody);
+            end
+            for dBody = 1:numel(charBodies)
+                CSPICEkerLoader(fullfile(objFixture.Folder, 'absent'), charBodies(dBody), false);
+                testCase.verifyEqual(cspice_ktotal('ALL'), 2, charBodies(dBody));
+                testCase.verifyEqual(cspice_bodvcd(999, 'RADII', 3), [dBody; dBody; dBody], charBodies(dBody));
+            end
+            testCase.verifyEqual(pwd, charFolder);
+
+            delete(fullfile(objFixture.Folder, 'assets', 'bodies', 'eros', 'spice', 'mk', 'metakernel.mk'));
+            testCase.verifyError(@() CSPICEkerLoader("", "Eros", false), 'CSPICEkerLoader:MissingMetaKernel');
         end
 
-        function testPlanetaryBodiesUseExternalAssetRoot(testCase)
-            % Moons, planets and the Didymos system take their metakernels from the shared asset
-            % root, like Eros. Didymos used the legacy Milani_KERNELS folder before 14 Nov 2026.
-            testCase.assumeNotEmpty(which('cspice_furnsh'), 'MICE is required.');
+        function testOtherBodiesUseTheGivenFolder(testCase)
+            % Itokawa has no registered metakernel. Its kernels and the common ones come from the folder of the
+            % first argument, by default from its subfolder Itokawa. A body without a kernel folder is rejected.
+            testCase.assumeNotEmpty(which('cspice_furnsh'), 'Needs the MICE toolbox on the path.');
             testCase.addTeardown(@cspice_kclear);
             objFixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            charOriginalAssetRoot = getenv('SPECTRA_RT_RENDERING_DATA');
-            testCase.addTeardown(@setenv, 'SPECTRA_RT_RENDERING_DATA', charOriginalAssetRoot);
-            setenv('SPECTRA_RT_RENDERING_DATA', objFixture.Folder);
-            for charBody = ["Phobos", "Deimos", "Enceladus", "Mars", "Saturn", "Didymos", "Dimorphos"]
-                charMetaFolder = fullfile(objFixture.Folder, 'assets', 'bodies', char(lower(charBody)), 'spice', 'mk');
-                mkdir(charMetaFolder);
-                testCSPICEkerLoader.WriteMinimalMetaKernel_(fullfile(charMetaFolder, 'metakernel.mk'));
-                objLoader = CSPICEkerLoader(fullfile(objFixture.Folder, 'absent_legacy_root'), ...
-                    EnumScenarioName.(charBody), false); %#ok<NASGU>
-                testCase.verifyGreaterThanOrEqual(cspice_ktotal('META'), int32(1), charBody);
-                cspice_kclear();
-            end
+            testCSPICEkerLoader.WriteMinimalMetaKernel_(fullfile(objFixture.Folder, 'my_target', 'mk'), 5);
+            CSPICEkerLoader(objFixture.Folder, "Itokawa", false, "my_target");
+            testCase.verifyEqual(cspice_bodvcd(999, 'RADII', 3), [5; 5; 5]);
+
+            testCSPICEkerLoader.WriteMinimalMetaKernel_(fullfile(objFixture.Folder, 'common'), 6);
+            movefile(fullfile(objFixture.Folder, 'common', 'metakernel.mk'), ...
+                fullfile(objFixture.Folder, 'common', 'mkcommon.mk'));
+            testCSPICEkerLoader.WriteMinimalMetaKernel_(fullfile(objFixture.Folder, 'Itokawa', 'mk'), 7);
+            CSPICEkerLoader(objFixture.Folder, "Itokawa", true);
+            testCase.verifyEqual(cspice_ktotal('ALL'), 4);
+            testCase.verifyError(@() CSPICEkerLoader(objFixture.Folder, "Toutatis", false), ...
+                'CSPICEkerLoader:UnsupportedLegacyScenario');
         end
 
         function testInstalledHeraKernelsMatchRegistryMasses(testCase)
@@ -77,88 +89,16 @@ classdef testCSPICEkerLoader < matlab.unittest.TestCase
             testCase.verifyEqual(dDCM_FixedFromJ2000 * (-dRelPos_km(:, 1) / dRadius_km(1)), [1; 0; 0], AbsTol=1e-9);
             cspice_kclear();
         end
-
-        function testApophisUsesRegistryOwnedDataRoot(testCase)
-            % A temporary minimal metakernel isolates registry routing from the
-            % contents of the production Apophis kernel pack.
-            testCase.assumeNotEmpty(which('cspice_furnsh'), ...
-                'MICE is required for CSPICEkerLoader tests.');
-            testCase.addTeardown(@cspice_kclear);
-            objFixture = testCase.applyFixture( ...
-                matlab.unittest.fixtures.TemporaryFolderFixture);
-            charDataRoot = fullfile(objFixture.Folder, 'simgears_data');
-            charMetaKernelFolder = fullfile(charDataRoot, 'scenarios', ...
-                'Apophis', 'assets', 'spice', 'mk');
-            mkdir(charMetaKernelFolder);
-            testCSPICEkerLoader.WriteMinimalMetaKernel_( ...
-                fullfile(charMetaKernelFolder, 'metakernel.mk'));
-
-            % Preserve the process environment while proving that the
-            % SimulationGears data root removes any requirement for a legacy
-            % kernel root to exist for a registry-owned scenario.
-            charOriginalDataRoot = getenv('SIMGEARS_DATA_ROOT');
-            testCase.addTeardown(@setenv, 'SIMGEARS_DATA_ROOT', ...
-                charOriginalDataRoot);
-            setenv('SIMGEARS_DATA_ROOT', charDataRoot);
-            charLegacyKernelRoot = fullfile(objFixture.Folder, ...
-                'legacy_kernel_root');
-
-            objLoader = CSPICEkerLoader(charLegacyKernelRoot, ...
-                EnumScenarioName.Apophis, false); %#ok<NASGU>
-            testCase.verifyGreaterThanOrEqual(cspice_ktotal('META'), int32(1));
-            cspice_kclear();
-        end
     end
 
     methods (Static, Access = private)
-        function WriteMinimalMetaKernel_(charMetaKernelPath)
-            %% SIGNATURE
-            % WriteMinimalMetaKernel_(charMetaKernelPath)
-            % -------------------------------------------------------------------------------------------------------------
-            %% DESCRIPTION
-            % Write a minimal SPICE metakernel and one referenced text kernel
-            % used by routing tests.
-            % -------------------------------------------------------------------------------------------------------------
-            %% INPUT
-            % charMetaKernelPath    Destination path for the temporary metakernel.
-            % -------------------------------------------------------------------------------------------------------------
-            %% OUTPUT
-            % [-]
-            % -------------------------------------------------------------------------------------------------------------
-            %% CHANGELOG
-            % 03-08-2026  Pietro Califano, Codex     First implementation.
-            % -------------------------------------------------------------------------------------------------------------
-            %% DEPENDENCIES
-            % fopen, onCleanup
-            % -------------------------------------------------------------------------------------------------------------
-
-            arguments (Input)
-                charMetaKernelPath (1,:) char
-            end
-
-            i32MetaKernelFileId = fopen(charMetaKernelPath, 'w');
-            assert(i32MetaKernelFileId ~= -1, ...
-                'Unable to create temporary SPICE metakernel fixture.');
-            objMetaKernelCleanup = onCleanup( ...
-                @() fclose(i32MetaKernelFileId));
-            fprintf(i32MetaKernelFileId, [ ...
-                'KPL/MK\n\n', ...
-                '\\begindata\n\n', ...
-                'KERNELS_TO_LOAD = ( ''fixture.tpc'' )\n\n', ...
-                '\\begintext\n']);
-
-            charTextKernelPath = fullfile( ...
-                fileparts(charMetaKernelPath), 'fixture.tpc');
-            i32TextKernelFileId = fopen(charTextKernelPath, 'w');
-            assert(i32TextKernelFileId ~= -1, ...
-                'Unable to create temporary SPICE text-kernel fixture.');
-            objTextKernelCleanup = onCleanup( ...
-                @() fclose(i32TextKernelFileId));
-            fprintf(i32TextKernelFileId, [ ...
-                'KPL/PCK\n\n', ...
-                '\\begindata\n\n', ...
-                'BODY999_RADII = ( 1.0 1.0 1.0 )\n\n', ...
-                '\\begintext\n']);
+        function WriteMinimalMetaKernel_(charFolder, dRadius_km)
+            % Write a metakernel that loads one text kernel with the radii of body 999.
+            mkdir(charFolder);
+            writelines(["KPL/MK", "\begindata", "KERNELS_TO_LOAD = ( 'fixture.tpc' )", "\begintext"], ...
+                fullfile(charFolder, 'metakernel.mk'));
+            writelines(["KPL/PCK", "\begindata", "BODY999_RADII = ( " + join(string([1, 1, 1] * dRadius_km)) + " )", ...
+                "\begintext"], fullfile(charFolder, 'fixture.tpc'));
         end
     end
 end

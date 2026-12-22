@@ -16,147 +16,65 @@ function tests = testThirdBodyGravity
 % 15-09-2026  Pietro Califano, Codex     Cover the max-fidelity third-body Jacobian against its RHS.
 % 15-09-2026  Pietro Califano, Codex     Match RHS/Jacobian handling of invalid enabled-body ephemerides.
 % 11-10-2026  Pietro Califano  Adapt current APIs and guard small Sun tidal acceleration.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the cases of one function; remove the path setup.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % EvalRHS_InertialDynOrbit()
 % EvalRHS_InertialDynMaxFidelity()
+% EvalJac_InertialDynMaxFidelity()
+% ComputeFiniteDiffJacobian()
 % -------------------------------------------------------------------------------------------------------------
 tests = functiontests(localfunctions);
 end
 
-function setupOnce(~)
-charTestDirectory = fileparts(mfilename('fullpath'));
-charRepositoryRoot = fileparts(fileparts(fileparts(charTestDirectory)));
-addpath(genpath(fullfile(charRepositoryRoot, 'matlab')));
-end
-
-function testGenericBodyAccelerationMatchesAxialOracle(testCase)
-dxState = [1.0; 0.0; 0.0; 0.0; 0.0; 0.0];
-dSunPosition_IN = [20.0; 0.0; 0.0];
-dBodyPosition_IN = [10.0; 0.0; 0.0];
-dBodyEphemerides = [dSunPosition_IN; dBodyPosition_IN];
-dThirdBodyGMs = [0.0; 100.0];
-
-dRhs = EvalOrbitRhs_(dxState, dThirdBodyGMs, dBodyEphemerides);
-dExpectedAcceleration = ComputePhysicalThirdBodyAcceleration_( ...
-    dxState(1:3), dBodyPosition_IN, dThirdBodyGMs(2));
-
+function testOrbitRhsMatchesPhysicalDifference(testCase)
+% The Sun block and the block of the other bodies give the attraction of the spacecraft minus that of the main
+% body. The second body has no mass, so each block is checked alone.
+dxState = [1.0; 0.2; -0.1; 0.0; 0.0; 0.0];
+dBodyPosition_IN = [10.0; -2.0; 1.0];
+dMasslessPosition_IN = [20.0; 4.0; -3.0];
+dExpectedAcceleration = ComputePhysicalThirdBodyAcceleration_(dxState(1:3), dBodyPosition_IN, 100.0);
 testCase.verifyGreaterThan(dExpectedAcceleration(1), 0.0, ...
     'A body farther along +x must stretch the spacecraft in +x.');
+
+dRhs = EvalOrbitRhs_(dxState, [100.0; 0.0], [dBodyPosition_IN; dMasslessPosition_IN]);
+testCase.verifyEqual(dRhs(4:6), dExpectedAcceleration, 'AbsTol', 1.0e-13);
+dRhs = EvalOrbitRhs_(dxState, [0.0; 100.0], [dMasslessPosition_IN; dBodyPosition_IN]);
 testCase.verifyEqual(dRhs(4:6), dExpectedAcceleration, 'AbsTol', 1.0e-13);
 end
 
-function testGenericBodyAccelerationMatchesThreeDimensionalOracle(testCase)
-dxState = [1.0; 0.2; -0.1; 0.0; 0.0; 0.0];
-dSunPosition_IN = [20.0; 4.0; -3.0];
-dBodyPosition_IN = [10.0; -2.0; 1.0];
-dBodyEphemerides = [dSunPosition_IN; dBodyPosition_IN];
-dThirdBodyGMs = [0.0; 100.0];
-
-dRhs = EvalOrbitRhs_(dxState, dThirdBodyGMs, dBodyEphemerides);
-dExpectedAcceleration = ComputePhysicalThirdBodyAcceleration_( ...
-    dxState(1:3), dBodyPosition_IN, dThirdBodyGMs(2));
-
-testCase.verifyGreaterThan(norm(dExpectedAcceleration), 0.0);
-testCase.verifyEqual(dRhs(4:6), dExpectedAcceleration, 'AbsTol', 1.0e-13);
-end
-
-function testSunAccelerationMatchesThreeDimensionalOracle(testCase)
-dxState = [1.0; 0.2; -0.1; 0.0; 0.0; 0.0];
-dSunPosition_IN = [10.0; -2.0; 1.0];
-dDisabledBodyPosition_IN = [20.0; 4.0; -3.0];
-dBodyEphemerides = [dSunPosition_IN; dDisabledBodyPosition_IN];
-dThirdBodyGMs = [100.0; 0.0];
-
-dRhs = EvalOrbitRhs_(dxState, dThirdBodyGMs, dBodyEphemerides);
-dExpectedAcceleration = ComputePhysicalThirdBodyAcceleration_( ...
-    dxState(1:3), dSunPosition_IN, dThirdBodyGMs(1));
-
-testCase.verifyGreaterThan(norm(dExpectedAcceleration), 0.0);
-testCase.verifyEqual(dRhs(4:6), dExpectedAcceleration, 'AbsTol', 1.0e-13);
-end
-
-function testMaxFidelityRhsUsesPhysicalThirdBodyAcceleration(testCase)
+function testMaxFidelityRhsAndJacobian(testCase)
+% The max-fidelity RHS gives the same acceleration, and its Jacobian matches central differences.
 dxState = [1.0; 0.2; -0.1; 0.0; 0.0; 0.0];
 dEarthPosition_IN = [10.0; -2.0; 1.0];
 strDynParams = BuildMaxFidelityDynParams_(dEarthPosition_IN);
 strModelConfigFlags = BuildThirdBodyOnlyConfig_();
-
 [dRhs, strAccelInfo] = EvalRHS_InertialDynMaxFidelity( ...
     0.0, dxState, strDynParams, strModelConfigFlags);
 dExpectedAcceleration = ComputePhysicalThirdBodyAcceleration_( ...
     dxState(1:3), dEarthPosition_IN, strDynParams.strBody3rdData(2).dGM);
-
 testCase.verifyEqual(dRhs(4:6), dExpectedAcceleration, 'AbsTol', 1.0e-13);
-testCase.verifyEqual(strAccelInfo.dTotAcc3rdBody, dExpectedAcceleration, ...
-    'AbsTol', 1.0e-13);
-end
+testCase.verifyEqual(strAccelInfo.dTotAcc3rdBody, dExpectedAcceleration, 'AbsTol', 1.0e-13);
 
-function testMaxFidelityJacobianMatchesThirdBodyRhs(testCase)
-%% SIGNATURE
-% testMaxFidelityJacobianMatchesThirdBodyRhs(testCase)
-%% DESCRIPTION
-% Compare the actual third-body RHS derivative with centred finite differences.
-%% INPUT
-% testCase   MATLAB assertion context.
-%% OUTPUT
-% None; verify the public dynamics contract.
-%% CHANGELOG
-% 11-10-2026  Pietro Califano  Consolidate the isolated gravity regression.
-%% DEPENDENCIES
-% EvalRHS_InertialDynMaxFidelity, EvalJac_InertialDynMaxFidelity
-
-dxState = [1.0; 0.2; -0.1; 0.0; 0.0; 0.0];
-dEarthPosition_IN = [10.0; -2.0; 1.0];
-strDynParams = BuildMaxFidelityDynParams_(dEarthPosition_IN);
-strModelConfigFlags = BuildThirdBodyOnlyConfig_();
-
-[~, strAccelInfo] = EvalRHS_InertialDynMaxFidelity( ...
-    0.0, dxState, strDynParams, strModelConfigFlags);
 dJacobian = EvalJac_InertialDynMaxFidelity( ...
     0.0, dxState, strDynParams, strModelConfigFlags, strAccelInfo);
-
-dStep = 1.0e-5;
-dJacobianFD = zeros(3, 3);
-for idAxis = 1:3
-    dPerturbation = zeros(6, 1);
-    dPerturbation(idAxis) = dStep;
-    dRhsPlus = EvalRHS_InertialDynMaxFidelity( ...
-        0.0, dxState + dPerturbation, strDynParams, strModelConfigFlags);
-    dRhsMinus = EvalRHS_InertialDynMaxFidelity( ...
-        0.0, dxState - dPerturbation, strDynParams, strModelConfigFlags);
-    dJacobianFD(:, idAxis) = (dRhsPlus(4:6) - dRhsMinus(4:6)) / (2.0 * dStep);
-end
-
-testCase.verifyEqual(dJacobian(4:6, 1:3), dJacobianFD, ...
+dNumericJacobian = ComputeFiniteDiffJacobian(@(dState) EvalRHS_InertialDynMaxFidelity( ...
+    0.0, dState, strDynParams, strModelConfigFlags), dxState, 1.0e-5);
+testCase.verifyEqual(dJacobian(4:6, 1:3), dNumericJacobian(4:6, 1:3), ...
     'RelTol', 1.0e-8, 'AbsTol', 1.0e-10);
 end
 
-function testMaxFidelityJacobianSkipsInvalidEnabledBody(testCase)
-%% SIGNATURE
-% testMaxFidelityJacobianSkipsInvalidEnabledBody(testCase)
-%% DESCRIPTION
-% Require matching force and Jacobian behavior for missing body ephemerides.
-%% INPUT
-% testCase   MATLAB assertion context.
-%% OUTPUT
-% None; verify the public dynamics contract.
-%% CHANGELOG
-% 11-10-2026  Pietro Califano  Consolidate the isolated gravity regression.
-%% DEPENDENCIES
-% EvalRHS_InertialDynMaxFidelity, EvalJac_InertialDynMaxFidelity
-
+function testMissingEphemerisGivesNoAcceleration(testCase)
+% An enabled body with a zero position has no ephemeris: the RHS and the Jacobian both leave it out.
 dxState = [1.0; 0.2; -0.1; 0.0; 0.0; 0.0];
 strDynParams = BuildMaxFidelityDynParams_(zeros(3, 1));
 strModelConfigFlags = BuildThirdBodyOnlyConfig_();
-
 [dRhs, strAccelInfo] = EvalRHS_InertialDynMaxFidelity( ...
     0.0, dxState, strDynParams, strModelConfigFlags);
 dJacobian = EvalJac_InertialDynMaxFidelity( ...
     0.0, dxState, strDynParams, strModelConfigFlags, strAccelInfo);
-
-testCase.verifyEqual(dRhs(4:6), zeros(3, 1), 'AbsTol', 0.0);
-testCase.verifyEqual(dJacobian(4:6, 1:3), zeros(3, 3), 'AbsTol', 0.0);
+testCase.verifyEqual(dRhs(4:6), zeros(3, 1));
+testCase.verifyEqual(dJacobian(4:6, 1:3), zeros(3, 3));
 end
 
 function testSunTidalAccelerationSurvivesLargeDistance(testCase)

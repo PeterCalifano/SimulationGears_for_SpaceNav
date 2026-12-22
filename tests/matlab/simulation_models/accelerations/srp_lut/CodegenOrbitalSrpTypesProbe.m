@@ -9,7 +9,7 @@ function [dDxDtCannonball_IN, dDxDtLut_IN, strCannonballInfo, strLutInfo] = ...
 % Compile cannonball and LUT orbital calls with shared diagnostics in one generated module.
 % Exercise the unused empty LUT input alongside the named numeric payload;
 % keep the shared physical and diagnostic types consistent across both calls.
-% Use this test-only entry point through testSrpResponseLutCodegen.
+% Use this test-only entry point through testSrpLutCodegen.
 % Example: [dCannonball, dLut] = CodegenOrbitalSrpTypesProbe(dxState_IN, ...
 %     dPosSun_IN, false, strSrpData, strResponseLut, bIncludeTransverse);
 % Output: Two six-element derivatives and matching SRP diagnostic records.

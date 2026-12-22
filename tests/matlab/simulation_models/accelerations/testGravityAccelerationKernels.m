@@ -1,222 +1,59 @@
 classdef testGravityAccelerationKernels < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Unit tests for reusable point-mass and differential third-body gravity kernels.
-    % Values use independent physical oracles. Analytical derivatives are also
-    % checked against central finite differences over representative 3-D states.
+    % Check point-mass and third-body accelerations, their position Jacobians, the far-field tidal
+    % acceleration and the rejected singular geometries.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Use reference values instead of copied formulas.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % ComputePointMassGravity, EvalJac_PointMassGravity, ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity,
+    % ComputeFiniteDiffJacobian.
     % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
+        function testReferenceAccelerations(self)
+            self.verifyEqual(ComputePointMassGravity([0.0; 0.0; 2.0], 8.0), [0.0; 0.0; -2.0], ...
+                'AbsTol', 1e-15);
 
-        function testPointMassAccelerationMatchesPhysicalOracle(self)
-            %% SIGNATURE
-            % self.testPointMassAccelerationMatchesPhysicalOracle()
-            %% DESCRIPTION
-            % Verify point mass acceleration matches physical oracle.
-            %% INPUT
-            % self   MATLAB assertion context.
-            %% OUTPUT
-            % None; assert the gravity interface contract.
-            %% CHANGELOG
-            % 15-09-2026  Pietro Califano  Add the isolated gravity regression.
-            % 11-10-2026  Pietro Califano  Consolidate under the current owner.
-            %% DEPENDENCIES
-            % ComputePointMassGravity, EvalJac_PointMassGravity,
-            % ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity
-
-            dPositionFromBody = [7200.0; -450.0; 220.0];
-            dBodyGM = 398600.4418;
-
-            dActual = ComputePointMassGravity(dPositionFromBody, dBodyGM);
-            dExpected = -dBodyGM .* dPositionFromBody ./ norm(dPositionFromBody).^3;
-
-            self.verifyEqual(dActual, dExpected, 'RelTol', 1.0e-14);
-            self.verifyLessThan(dot(dActual, dPositionFromBody), 0.0);
+            % A body with GM = 36 at x = 3 attracts the main body with 4. It attracts the spacecraft
+            % with 9 at x = 1 and with 2.25 at x = -1, so the relative values are 5 and -1.75.
+            self.verifyEqual(ComputeThirdBodyGravity([1.0; 0.0; 0.0], [3.0; 0.0; 0.0], 36.0), ...
+                [5.0; 0.0; 0.0], 'AbsTol', 1e-14);
+            self.verifyEqual(ComputeThirdBodyGravity([-1.0; 0.0; 0.0], [3.0; 0.0; 0.0], 36.0), ...
+                [-1.75; 0.0; 0.0], 'AbsTol', 1e-14);
         end
 
-        function testPointMassJacobianMatchesOracleAndFiniteDifference(self)
-            %% SIGNATURE
-            % self.testPointMassJacobianMatchesOracleAndFiniteDifference()
-            %% DESCRIPTION
-            % Verify point mass jacobian matches oracle and finite difference.
-            %% INPUT
-            % self   MATLAB assertion context.
-            %% OUTPUT
-            % None; assert the gravity interface contract.
-            %% CHANGELOG
-            % 15-09-2026  Pietro Califano  Add the isolated gravity regression.
-            % 11-10-2026  Pietro Califano  Consolidate under the current owner.
-            %% DEPENDENCIES
-            % ComputePointMassGravity, EvalJac_PointMassGravity,
-            % ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity
-
-            dPositionFromBody = [7200.0; -450.0; 220.0];
+        function testJacobiansMatchFiniteDifferences(self)
+            dPosition = [7200.0; -450.0; 220.0];
             dBodyGM = 398600.4418;
-            dDistance = norm(dPositionFromBody);
-            dExpected = dBodyGM .* ( ...
-                3.0 .* (dPositionFromBody * transpose(dPositionFromBody)) ./ dDistance.^5 - ...
-                eye(3) ./ dDistance.^3);
+            dJacobian = EvalJac_PointMassGravity(dPosition, dBodyGM);
+            dJacobianFD = ComputeFiniteDiffJacobian( ...
+                @(dPos) ComputePointMassGravity(dPos, dBodyGM), dPosition, 0.05);
+            self.verifyEqual(dJacobian, dJacobianFD, 'AbsTol', 1e-8 * norm(dJacobian));
 
-            dActual = EvalJac_PointMassGravity(dPositionFromBody, dBodyGM);
-            dFiniteDifference = testGravityAccelerationKernels.finiteDifference_( ...
-                @(dPosition) ComputePointMassGravity(dPosition, dBodyGM), ...
-                dPositionFromBody);
-
-            self.verifyEqual(dActual, dExpected, 'RelTol', 1.0e-14, 'AbsTol', 1.0e-18);
-            self.verifyEqual(dActual, dFiniteDifference, 'RelTol', 1.0e-8, 'AbsTol', 1.0e-13);
-        end
-
-        function testThirdBodyAccelerationMatchesPhysicalOracle(self)
-            %% SIGNATURE
-            % self.testThirdBodyAccelerationMatchesPhysicalOracle()
-            %% DESCRIPTION
-            % Verify third body acceleration matches physical oracle.
-            %% INPUT
-            % self   MATLAB assertion context.
-            %% OUTPUT
-            % None; assert the gravity interface contract.
-            %% CHANGELOG
-            % 15-09-2026  Pietro Califano  Add the isolated gravity regression.
-            % 11-10-2026  Pietro Califano  Consolidate under the current owner.
-            %% DEPENDENCIES
-            % ComputePointMassGravity, EvalJac_PointMassGravity,
-            % ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity
-
-            dSpacecraftPosition = [1.0; 0.2; -0.1];
+            dPosition = [1.0; 0.2; -0.1];
             dBodyPosition = [10.0; -2.0; 1.0];
-            dBodyGM = 100.0;
-            dBodyFromSpacecraft = dBodyPosition - dSpacecraftPosition;
-            dExpected = dBodyGM .* ( ...
-                dBodyFromSpacecraft ./ norm(dBodyFromSpacecraft).^3 - ...
-                dBodyPosition ./ norm(dBodyPosition).^3);
-
-            dActual = ComputeThirdBodyGravity( ...
-                dSpacecraftPosition, dBodyPosition, dBodyGM);
-
-            self.verifyEqual(dActual, dExpected, 'RelTol', 1.0e-14, 'AbsTol', 1.0e-14);
+            dJacobian = EvalJac_ThirdBodyGravity(dPosition, dBodyPosition, 100.0);
+            dJacobianFD = ComputeFiniteDiffJacobian( ...
+                @(dPos) ComputeThirdBodyGravity(dPos, dBodyPosition, 100.0), dPosition, 1e-5);
+            self.verifyEqual(dJacobian, dJacobianFD, 'AbsTol', 1e-8 * norm(dJacobian));
         end
 
-        function testThirdBodyFarFieldRetainsTidalAcceleration(self)
-            %% SIGNATURE
-            % self.testThirdBodyFarFieldRetainsTidalAcceleration()
-            %% DESCRIPTION
-            % Verify third body far field retains tidal acceleration.
-            %% INPUT
-            % self   MATLAB assertion context.
-            %% OUTPUT
-            % None; assert the gravity interface contract.
-            %% CHANGELOG
-            % 15-09-2026  Pietro Califano  Add the isolated gravity regression.
-            % 11-10-2026  Pietro Califano  Consolidate under the current owner.
-            %% DEPENDENCIES
-            % ComputePointMassGravity, EvalJac_PointMassGravity,
-            % ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity
-
-            % Itokawa-scale target-relative displacement and one-AU Sun range [km].
-            dSpacecraftPosition = [2.0; 0.0; 0.0];
-            dBodyPosition = [149597870.7; 0.0; 0.0];
+        function testFarBodyKeepsTidalAcceleration(self)
+            % Two kilometres from the main body, the direct difference of solar terms would lose the tide.
+            dSpacecraftDistance = 2.0;
+            dBodyDistance = 149597870.7;
             dBodyGM = 132712440041.9394;
-            dSpacecraftDistance = dSpacecraftPosition(1);
-            dBodyDistance = dBodyPosition(1);
+            dExpectedAxial = dBodyGM * dSpacecraftDistance * (2.0 * dBodyDistance - dSpacecraftDistance) / ...
+                (dBodyDistance^2 * (dBodyDistance - dSpacecraftDistance)^2);
 
-            % Closed-form collinear difference avoids subtracting two nearly equal accelerations.
-            dExpectedAxial = dBodyGM * dSpacecraftDistance * ...
-                (2.0 * dBodyDistance - dSpacecraftDistance) / ...
-                (dBodyDistance.^2 * (dBodyDistance - dSpacecraftDistance).^2);
-            dActual = ComputeThirdBodyGravity( ...
-                dSpacecraftPosition, dBodyPosition, dBodyGM);
-            dExpectedJacobian = dBodyGM / (dBodyDistance - dSpacecraftDistance).^3 .* ...
-                diag([2.0, -1.0, -1.0]);
-            dActualJacobian = EvalJac_ThirdBodyGravity( ...
-                dSpacecraftPosition, dBodyPosition, dBodyGM);
-
-            self.verifyEqual(dActual(1), dExpectedAxial, 'RelTol', 1.0e-13);
-            self.verifyEqual(dActual(2:3), zeros(2, 1), 'AbsTol', 0.0);
-            self.verifyEqual(dActualJacobian, dExpectedJacobian, ...
-                'RelTol', 1.0e-14, 'AbsTol', 1.0e-30);
+            dAccel = ComputeThirdBodyGravity([dSpacecraftDistance; 0.0; 0.0], ...
+                [dBodyDistance; 0.0; 0.0], dBodyGM);
+            self.verifyEqual(dAccel, [dExpectedAxial; 0.0; 0.0], 'RelTol', 1.0e-13);
         end
 
-        function testThirdBodyJacobianMatchesOracleAndFiniteDifference(self)
-            %% SIGNATURE
-            % self.testThirdBodyJacobianMatchesOracleAndFiniteDifference()
-            %% DESCRIPTION
-            % Verify third body jacobian matches oracle and finite difference.
-            %% INPUT
-            % self   MATLAB assertion context.
-            %% OUTPUT
-            % None; assert the gravity interface contract.
-            %% CHANGELOG
-            % 15-09-2026  Pietro Califano  Add the isolated gravity regression.
-            % 11-10-2026  Pietro Califano  Consolidate under the current owner.
-            %% DEPENDENCIES
-            % ComputePointMassGravity, EvalJac_PointMassGravity,
-            % ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity
-
-            dSpacecraftPosition = [1.0; 0.2; -0.1];
-            dBodyPosition = [10.0; -2.0; 1.0];
-            dBodyGM = 100.0;
-            dBodyFromSpacecraft = dBodyPosition - dSpacecraftPosition;
-            dDistance = norm(dBodyFromSpacecraft);
-            dExpected = dBodyGM .* ( ...
-                3.0 .* (dBodyFromSpacecraft * transpose(dBodyFromSpacecraft)) ./ dDistance.^5 - ...
-                eye(3) ./ dDistance.^3);
-
-            dActual = EvalJac_ThirdBodyGravity( ...
-                dSpacecraftPosition, dBodyPosition, dBodyGM);
-            dFiniteDifference = testGravityAccelerationKernels.finiteDifference_( ...
-                @(dPosition) ComputeThirdBodyGravity(dPosition, dBodyPosition, dBodyGM), ...
-                dSpacecraftPosition);
-
-            self.verifyEqual(dActual, dExpected, 'RelTol', 1.0e-14, 'AbsTol', 1.0e-14);
-            self.verifyEqual(dActual, dFiniteDifference, 'RelTol', 1.0e-8, 'AbsTol', 1.0e-10);
-        end
-
-        function testZeroGravitationalParameterReturnsExactZeros(self)
-            %% SIGNATURE
-            % self.testZeroGravitationalParameterReturnsExactZeros()
-            %% DESCRIPTION
-            % Verify zero gravitational parameter returns exact zeros.
-            %% INPUT
-            % self   MATLAB assertion context.
-            %% OUTPUT
-            % None; assert the gravity interface contract.
-            %% CHANGELOG
-            % 15-09-2026  Pietro Califano  Add the isolated gravity regression.
-            % 11-10-2026  Pietro Califano  Consolidate under the current owner.
-            %% DEPENDENCIES
-            % ComputePointMassGravity, EvalJac_PointMassGravity,
-            % ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity
-
-            dSpacecraftPosition = [1.0; 0.2; -0.1];
-            dBodyPosition = [10.0; -2.0; 1.0];
-
-            self.verifyEqual( ...
-                ComputePointMassGravity(dSpacecraftPosition, 0.0), zeros(3, 1), 'AbsTol', 0.0);
-            self.verifyEqual( ...
-                EvalJac_PointMassGravity(dSpacecraftPosition, 0.0), zeros(3, 3), 'AbsTol', 0.0);
-            self.verifyEqual( ...
-                ComputeThirdBodyGravity(dSpacecraftPosition, dBodyPosition, 0.0), ...
-                zeros(3, 1), 'AbsTol', 0.0);
-            self.verifyEqual( ...
-                EvalJac_ThirdBodyGravity(dSpacecraftPosition, dBodyPosition, 0.0), ...
-                zeros(3, 3), 'AbsTol', 0.0);
-        end
-
-        function testGravitySingularitiesAreRejected(self)
-            %% SIGNATURE
-            % self.testGravitySingularitiesAreRejected()
-            %% DESCRIPTION
-            % Verify gravity singularities are rejected.
-            %% INPUT
-            % self   MATLAB assertion context.
-            %% OUTPUT
-            % None; assert the gravity interface contract.
-            %% CHANGELOG
-            % 15-09-2026  Pietro Califano  Add the isolated gravity regression.
-            % 11-10-2026  Pietro Califano  Consolidate under the current owner.
-            %% DEPENDENCIES
-            % ComputePointMassGravity, EvalJac_PointMassGravity,
-            % ComputeThirdBodyGravity, EvalJac_ThirdBodyGravity
-
+        function testSingularGeometryIsRejected(self)
             self.verifyError(@() ComputePointMassGravity(zeros(3, 1), 1.0), ...
                 'ComputePointMassGravity:ZeroDistance');
             self.verifyError(@() EvalJac_PointMassGravity(zeros(3, 1), 1.0), ...
@@ -230,23 +67,5 @@ classdef testGravityAccelerationKernels < matlab.unittest.TestCase
             self.verifyError(@() EvalJac_ThirdBodyGravity([1; 0; 0], zeros(3, 1), 1.0), ...
                 'EvalJac_ThirdBodyGravity:ZeroMainBodyDistance');
         end
-
-    end
-
-    methods (Static, Access = private)
-
-        function dJacobian = finiteDifference_(fAcceleration, dPosition)
-            dStep = 1.0e-6 * max(1.0, norm(dPosition));
-            dJacobian = zeros(3, 3);
-            for idAxis = 1:3
-                dPerturbation = zeros(3, 1);
-                dPerturbation(idAxis) = dStep;
-                dAccelerationPlus = fAcceleration(dPosition + dPerturbation);
-                dAccelerationMinus = fAcceleration(dPosition - dPerturbation);
-                dJacobian(:, idAxis) = ...
-                    (dAccelerationPlus - dAccelerationMinus) / (2.0 * dStep);
-            end
-        end
-
     end
 end

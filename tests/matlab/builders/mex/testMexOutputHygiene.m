@@ -1,105 +1,39 @@
 classdef testMexOutputHygiene < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Regression tests for MEX builder output routing and bootstrap hygiene.
+    % Check where the MEX builders put their output and the guard against MEX files in the repository root.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Move the path checks to testSetupSimGears and merge the
+    %                                              others.
+    % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
+        function testResolverCreatesOutputFolder(testCase)
+            % The default is matlab/mex plus the given subfolders; an explicit folder is kept. A missing folder
+            % is created.
+            charMexRoot = fullfile(fileparts(which('SetupSimGears')), 'mex');
+            [~, charName] = fileparts(tempname);
+            charDefaultDir = fullfile(charMexRoot, 'simulation_models', charName);
+            testCase.addTeardown(@() rmdir(charDefaultDir));
+            testCase.verifyEqual(char(ResolveMexBuildDirectory('', 'simulation_models', charName)), charDefaultDir);
+            testCase.verifyTrue(isfolder(charDefaultDir));
 
-        function testSetupSimGearsAddsCurrentMathCoreSubmodule(testCase)
-            charRepoRoot = testMexOutputHygiene.repoRoot_();
-            run(fullfile(charRepoRoot, 'matlab', 'SetupSimGears.m'));
-
-            charNormalizeVectorPath = which('NormalizeVector');
-            testCase.verifyNotEmpty(charNormalizeVectorPath);
-            testCase.verifyTrue(contains(string(charNormalizeVectorPath), ...
-                fullfile('lib', 'MathCore_for_ComputerVision', 'matlab')));
+            objFolder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            charExplicitDir = fullfile(objFolder.Folder, 'explicit');
+            testCase.verifyEqual(char(ResolveMexBuildDirectory(charExplicitDir, 'simulation_models')), ...
+                charExplicitDir);
+            testCase.verifyTrue(isfolder(charExplicitDir));
         end
 
-        function testResolverDefaultsToMirroredMatlabMexLayout(testCase)
-            charRepoRoot = testMexOutputHygiene.repoRoot_();
-            run(fullfile(charRepoRoot, 'matlab', 'SetupSimGears.m'));
-
-            charResolvedDir = ResolveMexBuildDirectory('', ...
-                'simulation_models', 'dynamics');
-
-            testCase.verifyEqual(string(charResolvedDir), ...
-                string(fullfile(charRepoRoot, 'matlab', 'mex', ...
-                'simulation_models', 'dynamics')));
-        end
-
-        function testResolverPreservesExplicitBuildDir(testCase)
-            charRepoRoot = testMexOutputHygiene.repoRoot_();
-            run(fullfile(charRepoRoot, 'matlab', 'SetupSimGears.m'));
-
-            charExplicitDir = fullfile(tempdir, 'simgears_explicit_mex_dir');
-            charResolvedDir = ResolveMexBuildDirectory(charExplicitDir, ...
-                'simulation_models', 'dynamics');
-
-            testCase.verifyEqual(string(charResolvedDir), string(charExplicitDir));
-        end
-
-        function testSetupSimGearsDoesNotAddGeneratedMexTree(testCase)
-            charRepoRoot = testMexOutputHygiene.repoRoot_();
-            charMexRoot = fullfile(charRepoRoot, 'matlab', 'mex');
-            charOriginalPath = path;
-            objPathCleanup = onCleanup(@() path(charOriginalPath));
-            testMexOutputHygiene.removeTreeFromPath_(charMexRoot);
-
-            run(fullfile(charRepoRoot, 'matlab', 'SetupSimGears.m'));
-
-            cellPathEntries = strsplit(path, pathsep);
-            for idPath = 1:numel(cellPathEntries)
-                charPath = cellPathEntries{idPath};
-                testCase.verifyFalse(strcmp(charPath, charMexRoot) || ...
-                    startsWith(charPath, [charMexRoot filesep]));
-            end
-            clear objPathCleanup;
-        end
-
-        function testRootMexGuardrailAcceptsCleanRepoRoot(testCase)
-            charRepoRoot = testMexOutputHygiene.repoRoot_();
-            run(fullfile(charRepoRoot, 'matlab', 'SetupSimGears.m'));
-
-            AssertNoRootMexArtifacts(charRepoRoot);
-        end
-
-        function testRootMexGuardrailRejectsRootArtifacts(testCase)
-            charRepoRoot = testMexOutputHygiene.repoRoot_();
-            run(fullfile(charRepoRoot, 'matlab', 'SetupSimGears.m'));
-
-            charTempRoot = tempname;
-            mkdir(charTempRoot);
-            objCleanup = onCleanup(@() rmdir(charTempRoot, 's'));
-
-            charMexArtifact = fullfile(charTempRoot, 'generated_target.mexa64');
-            fidArtifact = fopen(charMexArtifact, 'w');
-            testCase.assertGreaterThan(fidArtifact, 0);
-            fprintf(fidArtifact, 'placeholder');
-            fclose(fidArtifact);
-
-            testCase.verifyError(@() AssertNoRootMexArtifacts(charTempRoot), ...
+        function testGuardRejectsMexFileInRoot(testCase)
+            % A MEX file in a subfolder is allowed, one in the root folder is not.
+            objFolder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            mkdir(fullfile(objFolder.Folder, 'mex'));
+            writelines("placeholder", fullfile(objFolder.Folder, 'mex', 'generated_target.mexa64'));
+            testCase.verifyWarningFree(@() AssertNoRootMexArtifacts(objFolder.Folder));
+            writelines("placeholder", fullfile(objFolder.Folder, 'generated_target.mexa64'));
+            testCase.verifyError(@() AssertNoRootMexArtifacts(objFolder.Folder), ...
                 'AssertNoRootMexArtifacts:RootMexArtifactsFound');
-            clear objCleanup;
         end
-
-    end
-
-    methods (Static, Access = private)
-
-        function charRepoRoot = repoRoot_()
-            charTestDir = fileparts(mfilename('fullpath'));
-            charRepoRoot = fullfile(charTestDir, '..', '..', '..', '..');
-            charRepoRoot = char(java.io.File(charRepoRoot).getCanonicalPath());
-        end
-
-        function removeTreeFromPath_(charRoot)
-            cellPathEntries = strsplit(path, pathsep);
-            for idPath = 1:numel(cellPathEntries)
-                charPath = cellPathEntries{idPath};
-                if strcmp(charPath, charRoot) || startsWith(charPath, [charRoot filesep])
-                    rmpath(charPath);
-                end
-            end
-        end
-
     end
 end

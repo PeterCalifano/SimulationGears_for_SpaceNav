@@ -14,6 +14,8 @@ function objTests = testCameraIntrinsicsAlignment()
 %% CHANGELOG
 % 18-10-2026  Pietro Califano, Codex GPT-6  Check FoV, modern K and metadata preservation.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Add the standard header.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check 60 and 90 deg; take the copy cases of
+%                                                 testCameraSensorMetadata.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % CCameraIntrinsics, SCameraSensorMetadata.
@@ -22,38 +24,34 @@ objTests = functiontests(localfunctions);
 end
 
 function testFoVAndModernKUseTheirDeclaredAxisOrders(testCase)
-% Use different focal lengths per axis so a swapped FoV formula shows
+% The image is 480 rows by 800 columns. Focal lengths of 400*sqrt(3) and 240 px give 60 deg across the
+% columns and 90 deg across the rows, so a swapped axis shows.
 dImageSizeHW_px = [480, 800];
-dFocalLength_uv_px = [1200, 800];
-dPrincipalPoint_uv_px = [(dImageSizeHW_px(2) + 1) / 2, ...
-                         (dImageSizeHW_px(1) + 1) / 2];
-objCamera = CCameraIntrinsics(dFocalLength_uv_px, dPrincipalPoint_uv_px, ...
-    dImageSizeHW_px, uint32(3));
+dFocalLength_uv_px = [400*sqrt(3), 240];
+objCamera = CCameraIntrinsics(dFocalLength_uv_px, [400.5, 240.5], dImageSizeHW_px, uint32(3));
 
-dExpectedFovHW_rad = [2 * atan(dImageSizeHW_px(1) / (2 * dFocalLength_uv_px(2))); ...
-                      2 * atan(dImageSizeHW_px(2) / (2 * dFocalLength_uv_px(1)))];
-dExpectedFovHW_deg = rad2deg(dExpectedFovHW_rad);
-
-verifyEqual(testCase, objCamera.dFovHW, dExpectedFovHW_rad, 'AbsTol', 1e-12);
-verifyEqual(testCase, objCamera.dMeanIFovInRad, ...
-    dExpectedFovHW_rad ./ dImageSizeHW_px(:), 'AbsTol', 1e-12);
-verifyEqual(testCase, objCamera.PrincipalPoint, dPrincipalPoint_uv_px);
-verifyEqual(testCase, objCamera.K, [dFocalLength_uv_px(1), 0, dPrincipalPoint_uv_px(1); ...
-                                   0, dFocalLength_uv_px(2), dPrincipalPoint_uv_px(2); ...
-                                   0, 0, 1]);
+verifyEqual(testCase, objCamera.GetFovHW(), [pi/2; pi/3], 'AbsTol', 1e-12);
+verifyEqual(testCase, objCamera.dMeanIFovInRad, [pi/960; pi/2400], 'AbsTol', 1e-12);
+verifyEqual(testCase, objCamera.K, [400*sqrt(3), 0, 400.5; 0, 240, 240.5; 0, 0, 1]);
 verifyEqual(testCase, CCameraIntrinsics.computeFovInDegrees( ...
-    dImageSizeHW_px(:), dFocalLength_uv_px(:)), dExpectedFovHW_deg', 'AbsTol', 1e-12);
-verifyEqual(testCase, objCamera.ui32NumOfChannels, uint32(3));
+    dImageSizeHW_px(:), dFocalLength_uv_px(:)), [90, 60], 'AbsTol', 1e-12);
 end
 
-function testCopyKeepsMetadataAndRequestedChannelCount(testCase)
-% A copy keeps K, the image size, the requested channel count and the sensor metadata.
+function testCopyKeepsGeometryAndOwnMetadata(testCase)
+% A copy keeps K, the image size and the metadata. Changing the metadata of the copy leaves the original.
 objCamera = CCameraIntrinsics([1200, 800], [400.5, 240.5], [480, 800], uint32(3));
 objCamera.objSensorMetadata = SCameraSensorMetadata('dGainElectronsPerDN', 42);
-objCameraCopy = CCameraIntrinsics.fromCameraIntrinsics(objCamera, uint32(3));
+objCopy = CCameraIntrinsics.fromCameraIntrinsics(objCamera, uint32(3));
 
-verifyEqual(testCase, objCameraCopy.K, objCamera.K);
-verifyEqual(testCase, objCameraCopy.ImageSize, objCamera.ImageSize);
-verifyEqual(testCase, objCameraCopy.ui32NumOfChannels, uint32(3));
-verifyEqual(testCase, objCameraCopy.objSensorMetadata, objCamera.objSensorMetadata);
+verifyEqual(testCase, objCopy.K, objCamera.K);
+verifyEqual(testCase, objCopy.ImageSize, objCamera.ImageSize);
+verifyEqual(testCase, objCopy.ui32NumOfChannels, uint32(3));
+verifyEqual(testCase, objCopy.objSensorMetadata.dGainElectronsPerDN, 42);
+objCopy.objSensorMetadata = SCameraSensorMetadata('dGainElectronsPerDN', 7);
+verifyEqual(testCase, objCamera.objSensorMetadata.dGainElectronsPerDN, 42);
+
+% A plain toolbox camera has no metadata to copy.
+objCopy = CCameraIntrinsics.fromCameraIntrinsics(cameraIntrinsics([500, 510], [50, 40], [80, 100]));
+verifyEqual(testCase, objCopy.K, [500, 0, 50; 0, 510, 40; 0, 0, 1]);
+verifyEmpty(testCase, objCopy.objSensorMetadata.dGainElectronsPerDN);
 end

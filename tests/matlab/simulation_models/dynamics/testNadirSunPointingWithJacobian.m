@@ -1,98 +1,72 @@
-function strReport = testNadirSunPointingWithJacobian(charBuildFolder)
-%% SIGNATURE
-% strReport = testNadirSunPointingWithJacobian(charBuildFolder)
-% -------------------------------------------------------------------------------------------------------------
-%% DESCRIPTION
-% Validate the shared pointing frame, its exact smooth-branch derivatives and
-% explicit rejection of auxiliary-axis ties. Compile the public function with
-% constant derivative selection and compare source/MEX outputs. No mission assets.
-% Example: strReport = testNadirSunPointingWithJacobian(tempname);
-% Output: A report with dMaximumDerivativeError < 2e-5 and dMexError < 1e-12.
-% -------------------------------------------------------------------------------------------------------------
-%% INPUT
-% charBuildFolder   Caller-owned disposable MEX directory.
-% -------------------------------------------------------------------------------------------------------------
-%% OUTPUT
-% strReport         Maximum raw derivative error and generated-code parity error.
-% -------------------------------------------------------------------------------------------------------------
-%% CHANGELOG
-% 07-10-2026  Pietro Califano  Validate the shared analytical pointing contract.
-% 10-10-2026  Pietro Califano  Follow the Jacobian interface and clarify validation steps.
-% -------------------------------------------------------------------------------------------------------------
-%% DEPENDENCIES
-% EvalNadirSunPointingWithJacobian, MATLAB Coder.
-% -------------------------------------------------------------------------------------------------------------
-arguments (Input)
-    charBuildFolder (1, :) char
-end
+classdef testNadirSunPointingWithJacobian < matlab.unittest.TestCase
+    %% DESCRIPTION
+    % Check the nadir and Sun pointing attitude, its derivative with respect to position, the case with
+    % the Sun along nadir, and compiled parity.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 07-10-2026  Pietro Califano  Validate the shared analytical pointing contract.
+    % 10-10-2026  Pietro Califano  Follow the Jacobian interface and clarify validation steps.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Convert to a unit-test class that needs no build folder.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % EvalNadirSunPointingWithJacobian, ComputeFiniteDiffJacobian, MATLAB Coder.
+    % -------------------------------------------------------------------------------------------------------------
 
-arguments (Output)
-    strReport (1, 1) struct
-end
-
-% Keep the second case inside a collinear branch with a unique auxiliary axis.
-dPositions = [[1.6; -0.3; 0.4], [1; 2; 3]];
-dSunPositions = [[1e8; 2e7; -3e7], 1e8 * [1; 2; 3]];
-dPerturbationSteps = [1e-6, 1e-10];
-dMaximumDerivativeError = 0;
-for dCaseIndex = 1:2
-    dPosition = dPositions(:, dCaseIndex);
-    dSunPosition = dSunPositions(:, dCaseIndex);
-    [dRotation, dJacobian] = EvalNadirSunPointingWithJacobian(dPosition, dSunPosition, true);
-
-    % Check frame handedness and the required +Z nadir direction.
-    assert(norm(dRotation.' * dRotation - eye(3), 'fro') < 1e-13 && det(dRotation) > 0);
-    assert(norm(dRotation(:, 3) + dPosition / norm(dPosition)) < 1e-13);
-
-    % Recompute the complete frame for each finite-difference reference query.
-    dReferenceJacobian = zeros(3, 3, 3);
-    for dPositionAxis = 1:3
-        dPositionPerturbation = zeros(3, 1);
-        dPositionPerturbation(dPositionAxis) = dPerturbationSteps(dCaseIndex);
-        dReferenceJacobian(:, :, dPositionAxis) = ...
-            (EvalNadirSunPointingWithJacobian(dPosition + dPositionPerturbation, dSunPosition) - ...
-             EvalNadirSunPointingWithJacobian(dPosition - dPositionPerturbation, dSunPosition)) / ...
-            (2 * dPerturbationSteps(dCaseIndex));
+    properties (TestParameter)
+        % The second Sun lies along the position vector, so the attitude uses a body-independent axis.
+        strGeometry = struct( ...
+            'sun_reference', struct('dPosition', [1.6; -0.3; 0.4], 'dSun', [1e8; 2e7; -3e7], 'dStep', 1e-6), ...
+            'sun_along_nadir', struct('dPosition', [1; 2; 3], 'dSun', 1e8 * [1; 2; 3], 'dStep', 1e-10))
     end
 
-    dRelativeError = norm(dReferenceJacobian(:) - dJacobian(:)) / norm(dJacobian(:));
-    assert(dRelativeError < 2e-5, 'testNadirSunPointingWithJacobian:Derivative', ...
-        'Raw derivative error %.9g.', dRelativeError);
-    dMaximumDerivativeError = max(dMaximumDerivativeError, dRelativeError);
-end
+    methods (Test)
+        function testAttitudeAndDerivative(self, strGeometry)
+            % Z points to the body centre and Y is normal to the Sun direction.
+            [dDCM_INfromSCB, dJacobian] = EvalNadirSunPointingWithJacobian( ...
+                strGeometry.dPosition, strGeometry.dSun, true);
+            self.verifyEqual(dDCM_INfromSCB.' * dDCM_INfromSCB, eye(3), 'AbsTol', 1e-13);
+            self.verifyGreaterThan(det(dDCM_INfromSCB), 0);
+            self.verifyEqual(dDCM_INfromSCB(:, 3), -strGeometry.dPosition / norm(strGeometry.dPosition), ...
+                'AbsTol', 1e-13);
+            dSunDir_IN = (strGeometry.dSun - strGeometry.dPosition) / norm(strGeometry.dSun);
+            self.verifyEqual(dot(dDCM_INfromSCB(:, 2), dSunDir_IN), 0, 'AbsTol', 1e-7);
 
-% Allow a finite frame at an auxiliary-axis tie, but reject its derivative.
-EvalNadirSunPointingWithJacobian([0; 0; 1], [0; 0; 1e8], false);
-bRejected = false;
-try
-    EvalNadirSunPointingWithJacobian([0; 0; 1], [0; 0; 1e8], true);
-catch objException
-    bRejected = strcmp(objException.identifier, ...
-        'EvalNadirSunPointingWithJacobian:UndefinedDerivative');
-end
-assert(bRejected, 'testNadirSunPointingWithJacobian:Boundary', ...
-    'Reject an undefined auxiliary-axis derivative.');
+            fcnAttitude = @(dPosition) reshape( ...
+                EvalNadirSunPointingWithJacobian(dPosition, strGeometry.dSun, false), 9, 1);
+            dJacobianFD = ComputeFiniteDiffJacobian(fcnAttitude, strGeometry.dPosition, strGeometry.dStep);
+            self.verifyEqual(reshape(dJacobian, 9, 3), dJacobianFD, 'AbsTol', 2e-5 * norm(dJacobianFD));
+        end
 
-% Compile the public numerical interface with constant derivative selection.
-assert(license('test', 'MATLAB_Coder') == 1);
-if ~isfolder(charBuildFolder)
-    mkdir(charBuildFolder);
-end
-codegen('-config', coder.config('mex'), '-d', charBuildFolder, ...
-    'EvalNadirSunPointingWithJacobian', ...
-    '-args', {dPositions(:, 1), dSunPositions(:, 1), coder.Constant(true)});
-addpath(charBuildFolder);
+        function testUndefinedDerivativeIsRejected(self)
+            % With the Sun along Z, the X and Y axes are equal candidates. The attitude alone is valid.
+            dPosition = [0; 0; 1];
+            dSunPosition = [0; 0; 1e8];
+            dDCM_INfromSCB = EvalNadirSunPointingWithJacobian(dPosition, dSunPosition, false);
+            self.verifyEqual(det(dDCM_INfromSCB), 1, 'AbsTol', 1e-13);
+            self.verifyError(@() EvalNadirSunPointingWithJacobian(dPosition, dSunPosition, true), ...
+                'EvalNadirSunPointingWithJacobian:UndefinedDerivative');
+            self.verifyError(@() EvalNadirSunPointingWithJacobian(zeros(3, 1), dSunPosition, true), ...
+                'EvalNadirSunPointingWithJacobian:InvalidGeometry');
+        end
 
-% Compare both generated outputs with the source implementation at the same query.
-fcnPointingMex = str2func('EvalNadirSunPointingWithJacobian_mex');
-[dSourceRotation, dSourceJacobian] = ...
-    EvalNadirSunPointingWithJacobian(dPositions(:, 1), dSunPositions(:, 1), true);
-[dMexRotation, dMexJacobian] = fcnPointingMex(dPositions(:, 1), dSunPositions(:, 1), true);
-dMexError = max(norm(dSourceRotation - dMexRotation, 'fro'), ...
-    norm(dSourceJacobian(:) - dMexJacobian(:)));
-assert(dMexError < 1e-12);
+        function testCompiledAttitudeMatchesMatlab(self)
+            self.assumeTrue(license('test', 'MATLAB_Coder') == 1, 'MATLAB Coder is not available.');
+            objFolder = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            codegen('-config', coder.config('mex'), '-d', fullfile(objFolder.Folder, 'build'), ...
+                '-o', fullfile(objFolder.Folder, 'NadirSunPointing_mex'), ...
+                'EvalNadirSunPointingWithJacobian', ...
+                '-args', {zeros(3, 1), zeros(3, 1), coder.Constant(true)});
+            self.applyFixture(matlab.unittest.fixtures.PathFixture(objFolder.Folder));
+            self.addTeardown(@() clear('NadirSunPointing_mex'));
+            fcnMex = str2func('NadirSunPointing_mex');
 
-strReport = struct('dMaximumDerivativeError', dMaximumDerivativeError, 'dMexError', dMexError);
-fprintf('NADIR_POINTING_VALIDATED derivative_error=%.9g mex_error=%.9g\n', ...
-    dMaximumDerivativeError, dMexError);
+            dPosition = [1.6; -0.3; 0.4];
+            for dSunPosition = [[1e8; 2e7; -3e7], 1e8 * dPosition]
+                [dActualDCM, dActualJacobian] = fcnMex(dPosition, dSunPosition, true);
+                [dDCM_INfromSCB, dJacobian] = EvalNadirSunPointingWithJacobian(dPosition, dSunPosition, true);
+                self.verifyEqual(dActualDCM, dDCM_INfromSCB, 'AbsTol', 1e-13);
+                self.verifyEqual(dActualJacobian, dJacobian, 'AbsTol', 1e-12);
+            end
+        end
+    end
 end

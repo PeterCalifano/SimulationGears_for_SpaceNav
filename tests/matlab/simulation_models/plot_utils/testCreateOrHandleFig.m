@@ -13,17 +13,13 @@ function tests = testCreateOrHandleFig
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 04-08-2026    Pietro Califano, Codex gpt 5.6     Add non-activating numbered-figure resolution regression.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the path setup.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % CreateOrHandleFig_
 % -------------------------------------------------------------------------------------------------------------
 
 tests = functiontests(localfunctions);
-end
-
-function setupOnce(~)
-charRepositoryRoot = fileparts(fileparts(fileparts(fileparts(fileparts(mfilename('fullpath'))))));
-run(fullfile(charRepositoryRoot, 'matlab', 'SetupSimGears.m'));
 end
 
 function testExistingHiddenFigureResolutionPreservesGraphicsState_(testCase)

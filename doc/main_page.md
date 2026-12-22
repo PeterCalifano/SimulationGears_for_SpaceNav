@@ -218,7 +218,7 @@ state transform. `cspice_xf2rav` returns its rate in the input frame, already
 inertial here, and it is stored without a sign change. See the
 [NAIF frame contract](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/MATLAB/mice/cspice_xf2rav.html).
 
-Run `testReferenceImagesDatasetRates` and `testEphemeridesDataFactory` after
+Run `testDatasetConversionFromSimStates` and `testEphemeridesDataFactory` after
 `SetupSimGears`. Exercise the RCS branch with the real external
 `EphCoeffsGeneration` and its `chebCoeffsGeneration` implementation. Use double polynomial
 degrees until their separately recorded integer-type incompatibility is fixed.

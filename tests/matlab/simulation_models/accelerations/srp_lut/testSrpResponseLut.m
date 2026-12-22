@@ -1,222 +1,198 @@
-function testSrpResponseLut()
-%% SIGNATURE
-% testSrpResponseLut()
-% -------------------------------------------------------------------------------------------------------------
-%% DESCRIPTION
-% Verify optional transverse compensation independently of a mission, mesh or
-% source kernel. Exercise nodal reproduction, bilinear scalar parity, normalized
-% directions, periodic seam/poles, retained parallel response, and identified
-% malformed-table failures. Reject field-type, complex and sparse payloads that
-% would change the generated interface. Use an analytic passive response fixture.
-% Example: addpath('tests'); testSrpResponseLut();
-% Output: Print a passing summary or raise the failed contract assertion.
-% -------------------------------------------------------------------------------------------------------------
-%% INPUT
-% None.
-% -------------------------------------------------------------------------------------------------------------
-%% OUTPUT
-% None. Assert the independent optional scalar/vector interpolation contract.
-% -------------------------------------------------------------------------------------------------------------
-%% CHANGELOG
-% 01-10-2026  Pietro Califano, Codex GPT-6  Cover nodal transverse data and constant inclusion.
-% 28-09-2026  Pietro Califano, Codex gpt-6  Verify the generic SRP response LUT.
-% 28-09-2026  Pietro Califano, Codex gpt-6  Cover fixed real/dense schema types.
-% 29-09-2026  Pietro Califano, Codex gpt-6  Distinguish adjusted poles from interior nodes.
-% -------------------------------------------------------------------------------------------------------------
-%% DEPENDENCIES
-% EvaluateSrpResponseLut, ValidateSrpResponseLut, GenerateSrpLutDirections.
-% -------------------------------------------------------------------------------------------------------------
-arguments (Input)
-end
+classdef testSrpResponseLut < matlab.unittest.TestCase
+    %% DESCRIPTION
+    % Check the solar-pressure response table: nodal values, bilinear interpolation, convergence to the
+    % panel model, derivatives, behaviour at the seam and the poles, and rejection of malformed tables.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the Jacobian, pole and transverse scripts into
+    %                                                 one unit-test class.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % EvaluateSrpResponseLut, EvalJac_SrpResponseLut, ValidateSrpResponseLut, PackSrpResponseLut,
+    % GenerateSrpLutDirections, ComputeQuadsModelSRP, ComputeFiniteDiffJacobian, BuildSrpLutTestFixture.
+    % -------------------------------------------------------------------------------------------------------------
 
-charOriginalPath = path;
-objCleanup = onCleanup(@() path(charOriginalPath)); %#ok<NASGU>
-% Resolve owner APIs through SetupSimGears before invoking this harness.
-strLut = AnalyticTable_();
-ValidateSrpResponseLut(strLut);
+    properties (TestParameter)
+        bTransverse = struct('radial_only', false, 'with_transverse', true)
+    end
 
-% Recover interior nodal response and bound the intended tiny pole adjustment.
-for ui32Elevation = uint32(1):strLut.ui32ElevationCount
-    for ui32Azimuth = uint32(1):strLut.ui32AzimuthCount
-        dSunDir_SCB = Direction_(strLut.dAzimuth(ui32Azimuth), strLut.dElevation(ui32Elevation));
-        [dVector, dEffectiveCr, dTransverse] = EvaluateSrpResponseLut(dSunDir_SCB, strLut, true);
-        dExpected = -strLut.dReferenceArea_m2 * dEffectiveCr * dSunDir_SCB + ...
-            strLut.dTransverseForcePerPressure(:, ui32Elevation, ui32Azimuth);
-        dNodalError = norm(dVector - dExpected);
-        if ui32Elevation == 1 || ui32Elevation == strLut.ui32ElevationCount
-            assert(dNodalError < 1e-7);  % Square metres for this analytic unit-area fixture.
-        else
-            assert(dNodalError < 1e-12);
+    methods (Test)
+        function testNodesReproducePanelForce(self)
+            % The pole nodes use a direction tilted by 1e-8 rad, so their tolerance is larger.
+            [strLut, strHost] = BuildSrpLutTestFixture(false, true, 30);
+            for ui32Elevation = uint32(1):uint32(numel(strHost.dElevation))
+                dTolerance = 1e-12;
+                if abs(strHost.dElevation(ui32Elevation)) == 90
+                    dTolerance = 1e-7;
+                end
+                for ui32Azimuth = uint32(1):uint32(numel(strHost.dAzimuth))
+                    dForce = EvaluateSrpResponseLut(SunDirection_(strHost.dAzimuth(ui32Azimuth), ...
+                        strHost.dElevation(ui32Elevation)), strLut, true);
+                    self.verifyEqual(dForce, ...
+                        strHost.dForcePerPressure(:, ui32Elevation, ui32Azimuth), 'AbsTol', dTolerance);
+                end
+            end
         end
-        assert(abs(dot(dTransverse, dSunDir_SCB)) < 1e-12);
-        [dScalar, dScalarCr, dDisabled] = EvaluateSrpResponseLut(dSunDir_SCB, strLut);
-        assert(dScalarCr == dEffectiveCr && isequal(dDisabled, zeros(3, 1)));
-        assert(norm(dScalar+dSunDir_SCB*dEffectiveCr) < 1e-12);
+
+        function testInterpolationIsBilinear(self)
+            % Interpolate the raw nodes with MATLAB; the evaluator then removes the part along the Sun line.
+            [strLut, strHost] = BuildSrpLutTestFixture(false, true, 30);
+            cellAxes = {strHost.dElevation, strHost.dAzimuth};
+            objCoefficient = griddedInterpolant(cellAxes, strHost.dEffectiveCr);
+            objTransverse = griddedInterpolant(cellAxes, ...
+                permute(strHost.dTransverseForcePerPressure, [2, 3, 1]));
+            for dSunDir_SCB = GenerateSrpLutDirections(uint32(96))
+                dAzimuth = atan2d(dSunDir_SCB(2), dSunDir_SCB(1));
+                dElevation = asind(dSunDir_SCB(3));
+                dCoefficient = objCoefficient(dElevation, dAzimuth);
+                dRawTransverse = squeeze(objTransverse(dElevation, dAzimuth));
+                dTransverse = dRawTransverse - dSunDir_SCB * dot(dSunDir_SCB, dRawTransverse);
+
+                [dForce, dActualCoeff, dActualTransverse] = EvaluateSrpResponseLut(dSunDir_SCB, strLut, true);
+                self.verifyEqual(dActualCoeff, dCoefficient, 'AbsTol', 1e-12);
+                self.verifyEqual(dActualTransverse, dTransverse, 'AbsTol', 1e-12);
+                self.verifyEqual(dForce, dTransverse - 0.5 * dCoefficient * dSunDir_SCB, 'AbsTol', 1e-12);
+                self.verifyEqual(EvaluateSrpResponseLut(dSunDir_SCB, strLut, false), ...
+                    -0.5 * dCoefficient * dSunDir_SCB, 'AbsTol', 1e-12);
+            end
+        end
+
+        function testTableConvergesToPanelModel(self)
+            % Halving the grid step must reduce the RMS force error by more than two.
+            dDirections = GenerateSrpLutDirections(uint32(256));
+            dGridSteps = [12, 6, 3];
+            dRmsError = zeros(1, 3);
+            for ui32Grid = uint32(1):uint32(3)
+                [strLut, ~, strPanel] = BuildSrpLutTestFixture(false, true, dGridSteps(ui32Grid));
+                dErrors = zeros(1, size(dDirections, 2));
+                for ui32Query = uint32(1):uint32(size(dDirections, 2))
+                    dSunDir_SCB = dDirections(:, ui32Query);
+                    dPanelForce = ComputeQuadsModelSRP(dSunDir_SCB, [1; 0; 0; 0], 1.0, zeros(3, 1), 1.0, ...
+                        strPanel.dSCquadsArea, strPanel.dDiffSpecQuadsCoeffs, ...
+                        strPanel.dQuadsNormals_SCB, strPanel.dQuadsPressCentre_SCB);
+                    dErrors(ui32Query) = norm( ...
+                        EvaluateSrpResponseLut(dSunDir_SCB, strLut, true) - dPanelForce);
+                end
+                dRmsError(ui32Grid) = rms(dErrors);
+            end
+            self.verifyLessThan(dRmsError(2:3), dRmsError(1:2) / 2.0);
+            self.verifyLessThan(dRmsError(3), 1e-3);
+        end
+
+        function testJacobianMatchesFiniteDifferences(self, bTransverse)
+            % The response depends on direction only: its Jacobian annihilates the query vector.
+            strLut = BuildSrpLutTestFixture(false);
+            ui32RegularCount = uint32(0);
+            for dSunDir_SCB = GenerateSrpLutDirections(uint32(100))
+                dQuery = 2.7 * dSunDir_SCB;
+                [dJacobian, dCoeffGradient, dTransverseJac, dForce, ~, ~, bRegular] = ...
+                    EvalJac_SrpResponseLut(dQuery, strLut, bTransverse);
+                if ~bRegular
+                    continue
+                end
+                ui32RegularCount = ui32RegularCount + 1;
+                cellAnalytic = {dJacobian, dCoeffGradient, dTransverseJac};
+                for ui32Output = uint32(1):uint32(3)
+                    dNumeric = ComputeFiniteDiffJacobian( ...
+                        @(dPos) EvaluateSrpResponseLut(dPos, strLut, bTransverse), dQuery, 1e-6, ui32Output, 3);
+                    self.verifyEqual(cellAnalytic{ui32Output}, dNumeric, 'AbsTol', 2e-8);
+                end
+                self.verifyEqual(dForce, EvaluateSrpResponseLut(dQuery, strLut, bTransverse), 'AbsTol', 1e-13);
+                self.verifyEqual(dJacobian * dQuery, zeros(3, 1), 'AbsTol', 1e-12);
+                self.verifyEqual(EvalJac_SrpResponseLut(10 * dQuery, strLut, bTransverse), ...
+                    dJacobian / 10, 'AbsTol', 1e-13);
+            end
+            self.verifyGreaterThan(ui32RegularCount, 90);
+        end
+
+        function testPolesHaveFiniteDerivatives(self, bTransverse)
+            % Near a pole the table uses one tilted direction. Its derivative must match the force there,
+            % and the force must not jump where the tilt starts.
+            strLut = BuildSrpLutTestFixture(false);
+            for dPoleSign = [-1, 1]
+                for dOffset = [[0; 0], [1e-10; -2e-10]]
+                    dQuery = [dOffset; dPoleSign];
+                    [dJacobian, ~, ~, ~, ~, ~, bRegular] = EvalJac_SrpResponseLut(dQuery, strLut, bTransverse);
+                    dForceFD = ComputeFiniteDiffJacobian( ...
+                        @(dPos) EvaluateSrpResponseLut(dPos, strLut, bTransverse), dQuery, 2e-11);
+                    self.verifyFalse(bRegular);
+                    self.verifyEqual(dJacobian, dForceFD, 'AbsTol', 5e-4 * norm(dJacobian, 'fro'));
+                end
+                dInside = EvaluateSrpResponseLut([2.4999e-9; 0; dPoleSign], strLut, bTransverse);
+                dOutside = EvaluateSrpResponseLut([2.5001e-9; 0; dPoleSign], strLut, bTransverse);
+                self.verifyEqual(dInside, dOutside, 'AbsTol', 1e-7);
+            end
+        end
+
+        function testSeamAndMagnitude(self)
+            % The force is continuous across +/-180 deg and does not depend on the length of the query.
+            strLut = BuildSrpLutTestFixture(false);
+            self.verifyEqual(EvaluateSrpResponseLut(SunDirection_(-180 + 1e-7, 71), strLut, true), ...
+                EvaluateSrpResponseLut(SunDirection_(180 - 1e-7, 71), strLut, true), 'AbsTol', 1e-8);
+            dQuery = [0.5; 0.4; 0.7];
+            dForce = EvaluateSrpResponseLut(dQuery, strLut, true);
+            for dScale = [1e-300, 1e300]
+                self.verifyEqual(EvaluateSrpResponseLut(dScale * dQuery, strLut, true), dForce, 'AbsTol', 1e-14);
+            end
+        end
+
+        function testUnusedCapacityHasNoEffect(self)
+            [strLut, strHost] = BuildSrpLutTestFixture(false, true, 30);
+            strPadded = PackSrpResponseLut(strHost, ...
+                ui32Capacity=uint32([361, 181]), ...
+                bIncludeTransverse=true);
+            for dQuery = [[0.3; -0.2; 0.8], [0; 0; -1]]
+                [cellActual{1:3}] = EvaluateSrpResponseLut(dQuery, strPadded, true);
+                [cellExpected{1:3}] = EvaluateSrpResponseLut(dQuery, strLut, true);
+                self.verifyEqual(cellActual, cellExpected);
+            end
+        end
+
+        function testInvalidTablesAreRejected(self)
+            % Apply one change at a time to a valid table with spare capacity.
+            [~, strHost] = BuildSrpLutTestFixture(false, true, 30);
+            strLut = PackSrpResponseLut(strHost, ...
+                ui32Capacity=uint32([20, 10]), ...
+                bIncludeTransverse=true);
+            cellChanges = {
+                'MissingField',           @(strTmp) rmfield(strTmp, 'dEffectiveCr')
+                'InvalidSchema',          @(strTmp) setfield(strTmp, 'charMetadata', 'host only')
+                'InvalidSchema',          @(strTmp) setfield(strTmp, 'dEffectiveCr', single(strTmp.dEffectiveCr))
+                'InvalidSchema',          @(strTmp) setfield(strTmp, 'dAzimuth', sparse(strTmp.dAzimuth))
+                'CapacityExceeded',       @(strTmp) setfield(strTmp, 'ui32AzimuthCount', uint32(21))
+                'InvalidAxes',            @(strTmp) setfield(strTmp, 'dAzimuth', {1}, -179)
+                'InvalidAxes',            @(strTmp) setfield(strTmp, 'dElevation', {3}, -29)
+                'InvalidUnits',           @(strTmp) setfield(strTmp, 'dReferenceArea_m2', -1)
+                'InvalidValues',          @(strTmp) setfield(strTmp, 'dEffectiveCr', {2, 2}, -0.1)
+                'InvalidValues',          @(strTmp) setfield(strTmp, 'dTransverseForcePerPressure', {2, 2, 2}, NaN)
+                'InvalidBoundary',        @(strTmp) setfield(strTmp, 'dEffectiveCr', {3, 1}, 5)
+                'InvalidBoundary',        @(strTmp) setfield(strTmp, 'dTransverseForcePerPressure', {1, 1, 2}, 1)
+                'InconsistentProjection', @(strTmp) setfield(strTmp, 'dTransverseForcePerPressure', {3, 3, 2}, 1)
+                'InvalidPadding',         @(strTmp) setfield(strTmp, 'dEffectiveCr', {10, 20}, 1)};
+            for ui32Change = uint32(1):uint32(size(cellChanges, 1))
+                strInvalid = cellChanges{ui32Change, 2}(strLut);
+                self.verifyError(@() ValidateSrpResponseLut(strInvalid), ...
+                    ['ValidateSrpResponseLut:', cellChanges{ui32Change, 1}], ...
+                    func2str(cellChanges{ui32Change, 2}));
+            end
+            self.verifyError(@() EvaluateSrpResponseLut(zeros(3, 1), strLut, true), ...
+                'EvaluateSrpResponseLut:ZeroDirection');
+            self.verifyError(@() EvaluateSrpResponseLut([1; NaN; 0], strLut, true), ...
+                'EvaluateSrpResponseLut:InvalidDirection');
+        end
     end
 end
 
-% Preserve the existing bilinear scalar result and add only perpendicular force.
-objScalar = griddedInterpolant({strLut.dElevation(1:strLut.ui32ElevationCount), ...
-    strLut.dAzimuth(1:strLut.ui32AzimuthCount)}, ...
-    strLut.dEffectiveCr(1:strLut.ui32ElevationCount, 1:strLut.ui32AzimuthCount), 'linear', 'none');
-dDirections = [GenerateSrpLutDirections(uint32(96)), Direction_(45, 45)];
-for ui32Direction = uint32(1):uint32(size(dDirections, 2))
-    dSunDir_SCB = dDirections(:, ui32Direction);
-    [dScalar, dScalarCr] = EvaluateSrpResponseLut(dSunDir_SCB, strLut, false);
-    [dVector, dVectorCr, dTransverse] = EvaluateSrpResponseLut(dSunDir_SCB, strLut, true);
-    dExpectedCr = objScalar(asind(dSunDir_SCB(3)), atan2d(dSunDir_SCB(2), dSunDir_SCB(1)));
-    assert(abs(dScalarCr-dExpectedCr) < 1e-12 && dScalarCr == dVectorCr);
-    assert(norm(dVector-dScalar-dTransverse) < 1e-12);
-    assert(abs(dot(dVector-dScalar, dSunDir_SCB)) < 1e-12);
-    assert(dot(dVector, -dSunDir_SCB) >= 0);
-    assert(norm(EvaluateSrpResponseLut(17*dSunDir_SCB, strLut, true)-dVector) < 1e-12);
-end
-[~, dMidpointCr] = EvaluateSrpResponseLut(Direction_(45, 45), strLut, true);
-assert(abs(dMidpointCr-1.1) < 1e-12);
-assert(norm(EvaluateSrpResponseLut([0.5;0.5;sqrt(0.5)]*1e300, strLut, true)- ...
-    EvaluateSrpResponseLut(Direction_(45, 45), strLut, true)) < 1e-12);
-
-% Test near-boundary continuity and exact pole independence across azimuth.
-assert(norm(EvaluateSrpResponseLut(Direction_(-180, 21), strLut, true)- ...
-    EvaluateSrpResponseLut(Direction_(180, 21), strLut, true)) < 1e-12);
-assert(norm(EvaluateSrpResponseLut(Direction_(-180+1e-7, 21), strLut, true)- ...
-    EvaluateSrpResponseLut(Direction_(180-1e-7, 21), strLut, true)) < 1e-8);
-for dPole = [-90, 90]
-    assert(norm(EvaluateSrpResponseLut(Direction_(-137, dPole), strLut, true)- ...
-        EvaluateSrpResponseLut(Direction_(41, dPole), strLut, true)) < 1e-12);
-end
-
-% Reject identified contract violations instead of incidental array errors.
-
-strScalar = rmfield(strLut, 'dTransverseForcePerPressure');
-ValidateSrpResponseLut(strScalar);
-assert(isequal(EvaluateSrpResponseLut([1;2;3], strScalar), ...
-               EvaluateSrpResponseLut([1;2;3], strLut)));
-
-strInvalid = rmfield(strLut, 'dEffectiveCr');
-ExpectFailure_(strInvalid, 'MissingField');
-
-strInvalid = strLut;
-strInvalid.dAzimuth(1) = -179;
-ExpectFailure_(strInvalid, 'InvalidAxes');
-
-strInvalid = strLut;
-strInvalid.dElevation(2) = 1;
-ExpectFailure_(strInvalid, 'InvalidAxes');
-
-strInvalid = strLut;
-strInvalid.dReferenceArea_m2 = -1;
-ExpectFailure_(strInvalid, 'InvalidUnits');
-
-strInvalid = strLut;
-strInvalid.dTransverseForcePerPressure(2, 2, 2) = NaN;
-ExpectFailure_(strInvalid, 'InvalidValues');
-
-strInvalid = strLut;
-strInvalid.dTransverseForcePerPressure(2, 2, strLut.ui32AzimuthCount) = 0.1;
-ExpectFailure_(strInvalid, 'InvalidBoundary');
-
-strInvalid = strLut;
-strInvalid.dTransverseForcePerPressure(1, 1, 2) = 1;
-ExpectFailure_(strInvalid, 'InvalidBoundary');
-
-strInvalid = strLut;
-strInvalid.dTransverseForcePerPressure(2, 2, 2) = 1;
-ExpectFailure_(strInvalid, 'InconsistentProjection');
-
-strInvalid = strLut;
-strInvalid.charMetadata = 'Host only';
-ExpectFailure_(strInvalid, 'InvalidSchema');
-
-strInvalid = strLut;
-strInvalid.ui32AzimuthCount = double(strInvalid.ui32AzimuthCount);
-ExpectFailure_(strInvalid, 'InvalidSchema');
-
-strInvalid = strLut;
-strInvalid.dEffectiveCr = single(strInvalid.dEffectiveCr);
-ExpectFailure_(strInvalid, 'InvalidSchema');
-
-strInvalid = strLut;
-strInvalid.dReferenceArea_m2 = 1+1i;
-ExpectFailure_(strInvalid, 'InvalidSchema');
-
-strInvalid = strLut;
-strInvalid.dAzimuth = sparse(strInvalid.dAzimuth);
-ExpectFailure_(strInvalid, 'InvalidSchema');
-
-strInvalid = strLut;
-strInvalid.ui32AzimuthCount = uint32(362);
-ExpectFailure_(strInvalid, 'CapacityExceeded');
-
-strInvalid = strLut;
-strInvalid.dAzimuth = strInvalid.dAzimuth(1:360);
-ExpectFailure_(strInvalid, 'InvalidSchema');
-
-strInvalid = strLut;
-strInvalid.dEffectiveCr(end, end) = 1;
-ExpectFailure_(strInvalid, 'InvalidPadding');
-try
-    EvaluateSrpResponseLut(zeros(3, 1), strLut, true);
-    error('testSrpResponseLut:MissingError', 'The zero direction was accepted.');
-catch objError
-    assert(strcmp(objError.identifier, 'EvaluateSrpResponseLut:ZeroDirection'));
-end
-fprintf('SRP response LUT passed: optional vector invariants, fixed schema, interpolation, boundaries and 17 rejections.\n');
-end
-
-function strLut = AnalyticTable_()
-% Sample a unit spherical response plus an illuminated fixed normal component.
-arguments (Output)
-    strLut (1, 1) struct
-end
-
-dAzimuth = -180:90:180;
-dElevation = -90:90:90;
-dTransverseGrid = zeros(3, numel(dElevation), numel(dAzimuth));
-dEffectiveCr = zeros(numel(dElevation), numel(dAzimuth));
-for ui32Elevation = uint32(1):uint32(numel(dElevation))
-    for ui32Azimuth = uint32(1):uint32(numel(dAzimuth))
-        dSunDir_SCB = Direction_(dAzimuth(ui32Azimuth), dElevation(ui32Elevation));
-        dForcePerPressure_SCB = -dSunDir_SCB - [0.15;0;0.2] * max(0, dSunDir_SCB(3));
-        dTransverseGrid(:, ui32Elevation, ui32Azimuth) = ...
-            dForcePerPressure_SCB - dSunDir_SCB * dot(dForcePerPressure_SCB, dSunDir_SCB);
-        dEffectiveCr(ui32Elevation, ui32Azimuth) = -dot(dForcePerPressure_SCB, dSunDir_SCB);
-    end
-end
-dTransverseGrid(:, :, end) = dTransverseGrid(:, :, 1);
-dTransverseGrid(:, 1, :) = repmat(dTransverseGrid(:, 1, 1), 1, 1, numel(dAzimuth));
-dTransverseGrid(:, end, :) = repmat(dTransverseGrid(:, end, 1), 1, 1, numel(dAzimuth));
-strLut = struct('dAzimuth', dAzimuth, 'dElevation', dElevation, 'dEffectiveCr', dEffectiveCr, ...
-    'dTransverseForcePerPressure', dTransverseGrid, 'dReferenceArea_m2', 1, 'charVectorValueUnits', 'm^2');
-strLut = PackSrpResponseLut(strLut, bIncludeTransverse=true);
-end
-
-function dDirection = Direction_(dAzimuth, dElevation)
-% Convert grid angles to a unit Sun direction for the interpolation oracle.
+function dSunDir_SCB = SunDirection_(dAzimuth, dElevation)
+% Convert azimuth and elevation in degrees to a unit vector.
 arguments (Input)
-    dAzimuth (1, 1) double
+    dAzimuth   (1, 1) double
     dElevation (1, 1) double
 end
 
 arguments (Output)
-    dDirection (3, 1) double
+    dSunDir_SCB (3, 1) double
 end
 
-dDirection = [cosd(dElevation)*cosd(dAzimuth);cosd(dElevation)*sind(dAzimuth);sind(dElevation)];
-end
-
-function ExpectFailure_(strLut, charSuffix)
-% Require the advertised schema rejection instead of an incidental indexing error.
-arguments (Input)
-    strLut (1, 1) struct
-    charSuffix (1, :) char
-end
-
-try
-    ValidateSrpResponseLut(strLut);
-catch objError
-    assert(strcmp(objError.identifier, ['ValidateSrpResponseLut:', charSuffix]));
-    return
-end
-error('testSrpResponseLut:MissingError', 'The malformed table was accepted.');
+dSunDir_SCB = [cosd(dElevation) * cosd(dAzimuth); cosd(dElevation) * sind(dAzimuth); sind(dElevation)];
 end

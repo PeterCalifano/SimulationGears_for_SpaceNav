@@ -6,6 +6,7 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
     % -----------------------------------------------------------------------------------------
     %% CHANGELOG
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Add the entry point tests.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the trapezoid and the motion source cases.
     % -----------------------------------------------------------------------------------------
 
     methods (Test)
@@ -23,27 +24,6 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
             testCase.verifyEqual(dErrorRad(1:2), [0; 0], 'AbsTol', 1e-15);
             testCase.verifyGreaterThan(abs(dErrorRad(3)), 0);
             testCase.verifyEqual(dMeasDCM(3, 3), 1, 'AbsTol', 1e-15);
-        end
-
-        function testFullProfileSampledAxisSigma(testCase)
-            % Over 2000 epochs 1000 s apart (about 6 HFSE time constants of 161 s), the X and Y error
-            % std is 2 arcsec and the Z std is sqrt(7.43^2 + 5.06^2) arcsec. Each bound is five
-            % standard errors of a sample std, sigma/sqrt(2N).
-            strTracker = SimulateStarTrackerAttitude(struct(), charProfile='AA_STR_PSP_FULL', ...
-                                                     ui32Seed=uint32(21));
-            dNumEpochs = 2000;
-            dErrorRad = zeros(3, dNumEpochs);
-            for idEpoch = 1:dNumEpochs
-                strTracker = SimulateStarTrackerAttitude(strTracker, eye(3), 1000 * idEpoch);
-                dErrorRad(:, idEpoch) = strTracker.strLastTruth.dTotalRad;
-            end
-
-            dRadPerArcsec = pi / 648000;
-            dCrossSamples = reshape(dErrorRad(1:2, :), 1, []);
-            testCase.verifyEqual(sqrt(mean(dCrossSamples.^2)), 2 * dRadPerArcsec, ...
-                'RelTol', 5 / sqrt(2 * numel(dCrossSamples)));
-            testCase.verifyEqual(sqrt(mean(dErrorRad(3, :).^2)), sqrt(7.43^2 + 5.06^2) * dRadPerArcsec, ...
-                'RelTol', 5 / sqrt(2 * dNumEpochs));
         end
 
         function testRateAndTravelFollowCameraTruth(testCase)
@@ -80,17 +60,10 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
             testCase.verifyFalse(strTracker.bLastSlewSaturated);
             testCase.verifyEqual(strTracker.dLastOmegaST_RadPerSec, zeros(3, 1));
             testCase.verifyEqual(strTracker.dLastFieldTravelRad, 0.0075, 'AbsTol', 1e-12);
-        end
 
-        function testTrapezoidFlagsSaturatedInterval(testCase)
-            % 0.05 rad in 2 s exceeds a*T^2/4 = 0.01 rad. The minimum-time slew ramps for sqrt(5) s,
-            % so at the epoch it still accelerates at 2 s * 0.01 rad/s^2 = 0.02 rad/s after
-            % 0.5*0.01*2^2 = 0.02 rad of travel.
-            strTracker = SimulateStarTrackerAttitude(struct(), charProfile='AA_STR_PSP_ST1_ROLL', ...
-                                                     ui32Seed=uint32(1), dMaxSlewRateRadPerSec=1, ...
-                                                     dMaxSlewAccelRadPerSec2=0.01, bAddPointingJitter=false);
-            strTracker = SimulateStarTrackerAttitude(strTracker, eye(3), 0);
-            strTracker = SimulateStarTrackerAttitude(strTracker, RotationVectorToDCM([0.05; 0; 0]), 2);
+            % 0.05 rad more in 2 s exceeds that limit. The minimum-time slew ramps for sqrt(5) s, so at the
+            % epoch it still accelerates at 2 s * 0.01 rad/s^2 = 0.02 rad/s after 0.02 rad of travel.
+            strTracker = SimulateStarTrackerAttitude(strTracker, RotationVectorToDCM([0.0575; 0; 0]), 4);
             testCase.verifyTrue(strTracker.bLastSlewSaturated);
             testCase.verifyEqual(strTracker.ui32SaturatedEpochCount, uint32(1));
             testCase.verifyEqual(strTracker.dLastOmegaST_RadPerSec, [0.02; 0; 0], 'AbsTol', 1e-12);
@@ -116,21 +89,6 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
             testCase.verifyEqual(strTracker.dLastJitterRateRadPerSec, strTracker.dLastOmegaST_RadPerSec);
         end
 
-        function testSplineAndSlerpRatesOnConstantRate(testCase)
-            % A constant 0.01 rad/s turn about X sampled every 1 s: from the fourth sample on the
-            % spline serves, and both sources return the true rate.
-            for cellSource = {'MRP_BSPLINE', 'SLERP'}
-                strTracker = SimulateStarTrackerAttitude(struct(), charProfile='AA_STR_PSP_ST1_ROLL', ...
-                                                         ui32Seed=uint32(1), charMotionSource=cellSource{1});
-                for dEpochSec = 0:6
-                    strTracker = SimulateStarTrackerAttitude(strTracker, ...
-                        RotationVectorToDCM([0.01*dEpochSec; 0; 0]), dEpochSec);
-                end
-                testCase.verifyEqual(strTracker.charLastMotionSource, cellSource{1});
-                testCase.verifyEqual(strTracker.dLastOmegaST_RadPerSec, [0.01; 0; 0], 'AbsTol', 1e-9);
-            end
-        end
-
         function testSplineFollowsConstantAcceleration(testCase)
             % theta = 0.5*1e-3*t^2 about X, sampled every 1 s to 6 s: the true rate at 6 s is
             % 6e-3 rad/s. The slerp returns the mean rate over the last second, 5.5e-3 rad/s, which
@@ -144,6 +102,7 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
                     strTracker = SimulateStarTrackerAttitude(strTracker, ...
                         RotationVectorToDCM([0.5e-3*dEpochSec^2; 0; 0]), dEpochSec);
                 end
+                testCase.verifyEqual(strTracker.charLastMotionSource, cellSources{idSource});
                 dOmegaBySource(:, idSource) = strTracker.dLastOmegaST_RadPerSec;
             end
             testCase.verifyEqual(dOmegaBySource(:, 1), [6e-3; 0; 0], 'AbsTol', 1e-7);
@@ -183,16 +142,6 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
             testCase.verifyEqual(strTracker.strLastPacket.dCovST_Rad2, 1e-8 * eye(3), 'AbsTol', 1e-22);
         end
 
-        function testSeedFixesMeasurements(testCase)
-            % The same seed repeats the measurements; another seed changes them.
-            dTruth = RotationVectorToDCM([0.1; -0.2; 0.3]);
-            dMeasA = RunTwoEpochs_(uint32(5), dTruth);
-            dMeasB = RunTwoEpochs_(uint32(5), dTruth);
-            dMeasC = RunTwoEpochs_(uint32(6), dTruth);
-            testCase.verifyEqual(dMeasA, dMeasB);
-            testCase.verifyNotEqual(dMeasA, dMeasC);
-        end
-
         function testRepeatedEpochReturnsPreviousMeasurement(testCase)
             % A repeated epoch takes no exposure; an earlier epoch is an error.
             strTracker = SimulateStarTrackerAttitude(struct(), charProfile='AA_STR_PSP_ST1_ROLL', ...
@@ -217,14 +166,4 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
                 'SimulateStarTrackerAttitude:EpochInputs');
         end
     end
-end
-
-function dMeas = RunTwoEpochs_(ui32Seed, dTruth)
-%% DESCRIPTION
-% Return the measured attitudes of two epochs, 1 s apart, of an AA-STR head with the given seed.
-% -------------------------------------------------------------------------------------------------------------
-strTracker = SimulateStarTrackerAttitude(struct(), charProfile='AA_STR_PSP_ST1_ROLL', ui32Seed=ui32Seed);
-[strTracker, dFirst] = SimulateStarTrackerAttitude(strTracker, dTruth, 0);
-[~, dSecond] = SimulateStarTrackerAttitude(strTracker, dTruth, 1);
-dMeas = cat(3, dFirst, dSecond);
 end

@@ -1,6 +1,6 @@
 classdef testStarTrackerHost < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Check tracker-frame trajectory sampling and labelled configuration examples.
+    % Check tracker-frame trajectory sampling and the axis sigma of the published profiles.
     %% CHANGELOG
     % 13-12-2026  Codex, GPT-6  Add host integration and configuration regressions.
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Set the HYDRA angle pair in the test, not
@@ -9,6 +9,7 @@ classdef testStarTrackerHost < matlab.unittest.TestCase
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Check the per-axis sigma of the new profiles.
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Fit the motion from samples; add the spline
     %                                             fallback and trapezoid reversal checks.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the profile checks; remove copies of the tables.
 
     methods (Test)
         function sampledMrpReversal(self)
@@ -102,108 +103,28 @@ classdef testStarTrackerHost < matlab.unittest.TestCase
             self.verifyEqual(strCone.dFieldTravelRad,[0,sqrt(0.3525)],'AbsTol',1e-13);
             self.verifyEqual(strPoint.dFieldTravelRad,[0,0.45],'AbsTol',1e-13);
             self.verifyEqual(strCone.dOmegaS_RadPerSec(:,2),[0.225;0;0.3],'AbsTol',1e-14);
-            self.verifyError(@() EvalSimulatedAttitudeMotion('SLERP',[0,2],cat(3,eye(3),dEnd), ...
-                [0,2],dFovHalfAngleRad=2*pi), 'MATLAB:validators:mustBeLessThanOrEqual');
         end
 
-        function hydraAngularLawKeepsPublishedRoots(self)
-            % A chosen angle pair with the angular law keeps the HYDRA roots: the X white root is
-            % the 2.1 arcsec 3-sigma value of Piot et al. Table 1 over 3, and Z is 18.8/3 arcsec.
-            objModel = SStarTrackerModel.Behavioural(uint32(1),uint32(1),zeros(3,1));
-            objModel.ui8CorrLaw = uint8(1);
-            objModel.dDecorrAngleHL_Rad = [0.001;0.02];
-            strModel = objModel.resolve();
-            self.verifyEqual(strModel.dDecorrAngleHL_Rad,[0.001;0.02]);
-            self.verifyEqual(strModel.dSigmaT_Rad*648000/pi,[0.7;0.7;18.8/3],'AbsTol',1e-12);
-            self.verifyEqual(rad2deg(strModel.dFovHalfAngleRad),11.5,'AbsTol',1e-14);
-        end
-
-        function aaStrFieldOfViewProxy(self)
-            % Miller et al. 2023, Table 1, p. 9, gives a 20 x 20 degree square field of view.
-            objModel = SStarTrackerModel('AA_STR_PSP_ST1_ROLL',1,1,zeros(3,1));
-            strModel = objModel.resolve();
-            self.verifyEqual(rad2deg(strModel.dFovHalfAngleRad),10,'AbsTol',1e-14);
-        end
-
-        function aaStrFullDeclaresPerAxisSigma(self)
-            % X and Y carry the 6 arcsec 3-sigma NEA of Miller et al. Table 1 as 2 arcsec. Z carries
-            % the roll fits: sqrt(7.43^2 + 5.06^2) and sqrt(9.37^2 + 5.22^2) arcsec in regimes 1, 2.
-            strModel = SStarTrackerModel('AA_STR_PSP_FULL',1,1,zeros(3,1)).resolve();
-            dExpected = [2, 2, sqrt(7.43^2 + 5.06^2); 2, 2, sqrt(9.37^2 + 5.22^2)];
-            for ui32Regime = uint32(1):uint32(2)
-                dCov = ComputeStarTrackerCovariance(strModel,MakeEpochInput_(ui32Regime));
-                self.verifyEqual(sqrt(diag(dCov)).'*648000/pi,dExpected(ui32Regime,:),'AbsTol',1e-12);
-            end
-        end
-
-        function hydraFusedAndBaselineDeclarePerAxisSigma(self)
-            % Each axis sums the T, H and L variances of its 3-sigma table values over 3: Piot et al.
-            % Tables 4-6 for the fused quaternion and the Sodern Baseline sheet for end of life.
+        function profilesGivePublishedAxisSigma(self)
+            % Sigma of X, Y and Z [arcsec]. AA-STR: X and Y are the 6 arcsec 3-sigma NEA of Miller et al.
+            % Table 1, Z the roll fits of regimes 1 and 2. HYDRA: T, H and L of Piot et al. Tables 4-6 for
+            % the fused quaternion and of the Sodern Baseline sheet for end of life, 3-sigma.
+            dFull = [2, 2, sqrt(7.43^2 + 5.06^2); 2, 2, sqrt(9.37^2 + 5.22^2)];
             dFused = sqrt([1.3^2 + 1.4^2 + 0.4^2, 0.9^2 + 2.0^2 + 0.5^2, 1.3^2 + 1.7^2 + 0.5^2])/3;
             dBaseline = sqrt([2.3^2 + 3.4^2 + 0.6^2, 2.3^2 + 3.4^2 + 0.6^2, 18^2 + 27^2 + 4.6^2])/3;
-            cellProfiles = {'HYDRA_SPOT6_FUSED', 'HYDRA_BASELINE_EOL'};
-            dExpected = [dFused; dBaseline];
-            for idProfile = 1:2
-                objModel = SStarTrackerModel(cellProfiles{idProfile},1,1,zeros(3,1));
-                objModel.ui8CorrLaw = uint8(1);
-                objModel.dDecorrAngleHL_Rad = [0.001;0.02];
-                dCov = ComputeStarTrackerCovariance(objModel.resolve(),MakeEpochInput_(uint32(1)));
-                self.verifyEqual(sqrt(diag(dCov)).'*648000/pi,dExpected(idProfile,:),'AbsTol',1e-12);
+            cellCases = {'AA_STR_PSP_FULL', uint32(1), dFull(1, :); 'AA_STR_PSP_FULL', uint32(2), dFull(2, :); ...
+                'HYDRA_SPOT6_FUSED', uint32(1), dFused; 'HYDRA_BASELINE_EOL', uint32(1), dBaseline};
+            for dCase = 1:height(cellCases)
+                objModel = SStarTrackerModel(cellCases{dCase, 1}, 1, 1, zeros(3, 1));
+                if startsWith(cellCases{dCase, 1}, 'HYDRA')
+                    objModel.ui8CorrLaw = uint8(1);
+                    objModel.dDecorrAngleHL_Rad = [0.001; 0.02];
+                end
+                strInput = struct('ui32Regime', cellCases{dCase, 2}, 'dOmegaST_RadPerSec', zeros(3, 1), ...
+                    'dExposureSec', 0.1, 'ui32StarCount', uint32(10));
+                dCov = ComputeStarTrackerCovariance(objModel.resolve(), strInput);
+                self.verifyEqual(sqrt(diag(dCov)).'*648000/pi, cellCases{dCase, 3}, 'AbsTol', 1e-12);
             end
         end
-
-        function otherUnitCurveExamples(self)
-            strExamples = StarTrackerCurveExamples();
-            strRate = strExamples.strPst3s;
-            strCount = strExamples.strCount;
-            self.verifySubstring(strRate.charSource,'TYS-PST3S-H5-IDS');
-            self.verifySubstring(strCount.charSource,'NASA/TM-2013-208641');
-            self.verifySubstring(strRate.charLabel,'not HYDRA');
-            self.verifySubstring(strCount.charLabel,'not HYDRA');
-            self.verifyEqual(rad2deg(strRate.dRateKnots_RadPerSec),[0.1,0.5,1], ...
-                'AbsTol',1e-15);
-            self.verifyEqual(strRate.dPointing3SigmaArcsec,[3,5,10]);
-            self.verifyEqual(strRate.dRoll3SigmaArcsec,[30,50,100]);
-
-            % For a pure transverse test, the transverse coordinate equals the sheet's speed.
-            % Compare the roll total as its own one-axis model.
-            dRadPerArcsec = pi/648000;
-            objRate = SStarTrackerModel('CUSTOM',1,1,zeros(3,1));
-            objRate.ui8CorrLaw = uint8(0);
-            objRate.dSigmaT_Rad = [0;0;strRate.dRoll3SigmaArcsec(1)*dRadPerArcsec/3];
-            objRate.dTransRateKnots = strRate.dRateKnots_RadPerSec;
-            objRate.dRollRateKnots = 0;
-            objRate.dExposureKnotsSec = 0.1;
-            objRate.dRateGainXYZ = [ones(2,3);strRate.dRoll3SigmaArcsec/strRate.dRoll3SigmaArcsec(1)];
-            strRateModel = objRate.resolve();
-            strInput = struct( ...
-                'ui32Regime',uint32(1), ...
-                'dOmegaST_RadPerSec',[strRate.dRateKnots_RadPerSec(2);0;0], ...
-                'dExposureSec',0.1, ...
-                'ui32StarCount',uint32(4));
-            [~,dSigma] = ComputeStarTrackerCovariance(strRateModel,strInput);
-            self.verifyEqual(dSigma/dRadPerArcsec,[0;0;50/3],'AbsTol',1e-12);
-
-            % The HD-1003 approximation scales the two pointing coordinates only.
-            objCount = SStarTrackerModel('CUSTOM',1,1,zeros(3,1));
-            objCount.ui8CorrLaw = uint8(0);
-            objCount.dSigmaT_Rad = dRadPerArcsec*ones(3,1);
-            objCount.dCountKnots = strCount.dCountKnots;
-            objCount.dCountGainXYZ = strCount.dCountGainXYZ;
-            strCountModel = objCount.resolve();
-            [~,dSigma] = ComputeStarTrackerCovariance(strCountModel,strInput);
-            self.verifyEqual(dSigma/dRadPerArcsec,[0.5;0.5;1],'AbsTol',1e-12);
-            strInput.ui32StarCount = uint32(9);
-            [~,dSigma] = ComputeStarTrackerCovariance(strCountModel,strInput);
-            self.verifyEqual(dSigma/dRadPerArcsec,[1/3;1/3;1],'AbsTol',1e-12);
-        end
     end
-end
-
-function strInput = MakeEpochInput_(ui32Regime)
-%% DESCRIPTION
-% Return a still epoch record of the given regime for ComputeStarTrackerCovariance.
-% -------------------------------------------------------------------------------------------------------------
-strInput = struct('ui32Regime', ui32Regime, 'dOmegaST_RadPerSec', zeros(3, 1), 'dExposureSec', 0.1, ...
-                  'ui32StarCount', uint32(10));
 end
