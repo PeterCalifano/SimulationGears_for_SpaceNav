@@ -78,6 +78,7 @@ classdef testLoadReferenceDataFromKernels < matlab.unittest.TestCase
             self.verifyEqual(objData.dVelSC_W, repmat(self.dVelocitySC_kmps, 1, 3), 'AbsTol', 1e-12);
             self.verifyEqual(objData.dTargetPosition_W, zeros(3, 3));
             self.verifyEqual(objData.dSunPosition_W, repmat(self.dSunPosition_km, 1, 3), 'RelTol', 1e-12);
+            self.verifyEqual(objData.dEarthPosition_W, repmat(self.dEarthPosition_km, 1, 3), 'RelTol', 1e-12);
 
             % The body axes at 90 and 180 deg: +X of the body is +Y, then -X of the world
             self.verifyEqual(objData.dDCM_TBfromW(:, :, 1), [0, 1, 0; -1, 0, 0; 0, 0, 1], 'AbsTol', 1e-9);

@@ -6,6 +6,8 @@ classdef testCBaseDatastructSerialization < matlab.unittest.TestCase
     %% CHANGELOG
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Replace testCBaseDatastructExport and
     %                                                 testCBaseDatastructImport by round trips of set values.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Write a text with a percent sign, a backslash and a slash.
+    %                                                 Load a complete and an incomplete struct in strict mode.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % CBaseDatastruct, CBaseDatastructTestHelper, CNonBaseSerializationProbe, yaml.
@@ -69,6 +71,20 @@ classdef testCBaseDatastructSerialization < matlab.unittest.TestCase
                 'fromStructStatic:MissingTargetClass');
         end
 
+        function testStrictLoadNeedsEveryOwnField(self)
+            % The struct of an object holds all that a strict load needs. Without one field, the load fails when
+            % the target has no value for it.
+            objSample = CreateSample_();
+            strSample = objSample.toStruct();
+            objTarget = CBaseDatastructTestHelper();
+            objTarget.dSimpleMatrix = [];
+
+            objRead = objTarget.fromStruct(strSample, true, true);
+            self.verifyFieldsMatch(objRead, objSample, string(properties(objSample))');
+            self.verifyError(@() objTarget.fromStruct(rmfield(strSample, 'dSimpleMatrix'), true, true), ...
+                'fromStruct:MissingField');
+        end
+
         function testWrongInputFails(self)
             % An unknown field, a broken JSON text and a root object of another class are rejected.
             objTarget = CBaseDatastructTestHelper();
@@ -123,7 +139,7 @@ objSample.dSimpleVector = [1.5, -2, 3e-7];
 objSample.dSimpleMatrix = reshape(1:12, 4, 3) / 7;
 objSample.cellNestedCellVectors = {[0.1; 0.2; 0.3], reshape(1:24, 4, 6) / 3, reshape(1:40, 2, 4, 5)};
 objSample.dTensor3D = reshape(1:24, 2, 3, 4) / 9;
-objSample.charStringList = ["alpha", "beta: gamma"];
+objSample.charStringList = ["50% of a\b/c", "beta: gamma"];
 objSample.strStructArray = struct('field1', 4.5, 'field2', "text");
 objSample.strNestedStruct = struct('strField', struct('b_value', 84, 'sub2', "ciao"), 'a_value', 42);
 end

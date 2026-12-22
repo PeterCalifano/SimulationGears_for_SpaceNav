@@ -53,10 +53,12 @@ end
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 23-04-2026    Pietro Califano     Add low-level field-to-SHE least-squares fitter.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Use the Cartesian evaluator for samples at the polar axis.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % BuildExtSphHarmExpBasis()
 % MapSphericalGradientToCartesian()
+% EvalExtSphHarmExpInTargetFrame()
 % -------------------------------------------------------------------------------------------------------------
 
 %% Function code
@@ -108,7 +110,20 @@ for idSample = 1:double(ui32NumSamples)
     % Compute the unscaled potential and acceleration basis vectors for this sample
     [dPotentialBasis, dGradUBasis, ui32CoeffRowIdsSample, ui8CoeffColIdsSample] = BuildExtSphHarmExpBasis( ...
         dRadius, dSCLat, dSCLong, ui32MaxDegree, dGravParam, dBodyRadiusRef);
-    dAccBasisTB = MapSphericalGradientToCartesian(dPosSample, dGradUBasis);
+
+    if norm(dPosSample(1:2)) > 1e-4 * dRadius
+        dAccBasisTB = MapSphericalGradientToCartesian(dPosSample, dGradUBasis);
+    else
+        % The spherical gradient loses a horizontal component at the polar axis, and asin() loses the small
+        % polar angle. Evaluate one unit coefficient at a time with the Cartesian recurrence.
+        dAccBasisTB = zeros(3, double(ui32NumUnknowns));
+        for idUnknown = 1:double(ui32NumUnknowns)
+            dUnitCoeffCols = zeros(double(ui32NumStorageCoefficients), 2);
+            dUnitCoeffCols(ui32CoeffRowIdsSample(idUnknown), ui8CoeffColIdsSample(idUnknown)) = 1.0;
+            [dPotentialBasis(idUnknown), dAccBasisTB(:, idUnknown)] = EvalExtSphHarmExpInTargetFrame( ...
+                dPosSample, ui32MaxDegree, dUnitCoeffCols, dGravParam, dBodyRadiusRef);
+        end
+    end
 
     if idSample == 1
         ui32CoeffRowIds = ui32CoeffRowIdsSample;

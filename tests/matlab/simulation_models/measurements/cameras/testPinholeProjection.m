@@ -7,6 +7,7 @@ classdef testPinholeProjection < matlab.unittest.TestCase
     %% CHANGELOG
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge testPinholeProjectHP and testPinholeProjectArrayHP;
     %                                                 check the quaternion convention.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Project more points than a 16-bit count holds.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % pinholeProjectHP, pinholeProjectArrayHP, pinholeProjectArrayHP_DCM.
@@ -43,6 +44,13 @@ classdef testPinholeProjection < matlab.unittest.TestCase
                 self.verifyEqual(dDCM, self.dDCM_CAMfromIN, 'AbsTol', 1e-15);
                 self.verifyEqual(dArrayPixels, self.dPixels, 'AbsTol', 1e-10);
             end
+        end
+
+        function largeArray(self)
+            % 70002 points are more than a 16-bit count holds
+            dPixels_uv = pinholeProjectArrayHP(self.dKcam, [0.5; 0.5; 0.5; -0.5], self.dCameraPos_IN, ...
+                repmat(self.dPoints_IN, 1, 23334));
+            self.verifyEqual(dPixels_uv, repmat(self.dPixels, 1, 23334), 'AbsTol', 1e-10);
         end
 
         function pointBehindCamera(self)

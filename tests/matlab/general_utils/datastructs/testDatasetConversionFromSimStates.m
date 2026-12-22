@@ -5,6 +5,8 @@ function tests = testDatasetConversionFromSimStates
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Call the intermediate representation with its current
 %                                                 interface and remove the search for other checkouts.
 %                                                 Merge testReferenceImagesDatasetRates.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Convert an image dataset to states and back. Check
+%                                                 the pose in target and body axes.
 % -------------------------------------------------------------------------------------------------------------
 tests = functiontests(localfunctions);
 end
@@ -70,6 +72,57 @@ verifyEqual(testCase, objImagesDataset.dManoeuvresDeltaV_SC, objDataset.dManoeuv
 verifyEqual(testCase, objImagesDataset.objCamera.FocalLength, objCamera.FocalLength, 'AbsTol', 1e-12);
 verifyEqual(testCase, objImagesDataset.objCamera.PrincipalPoint, objCamera.PrincipalPoint, 'AbsTol', 1e-12);
 verifyEqual(testCase, objImagesDataset.bImageAcquisitionMask, bImageAcquisitionMask);
+end
+
+function testImagesDatasetRoundTrip(testCase)
+[objMission, data] = buildReferenceDataset();
+objImages = SReferenceImagesDataset.FromSReferenceMissionDesign(objMission);
+objImages.objCamera = buildCamera();
+objImages.bImageAcquisitionMask = logical([1, 0, 1]);
+
+[arrSimStates, dManStart, dManDeltaV, dManTimegrids, objCamera, bMask] = ...
+    SReferenceImagesDataset.toSimulationStates(objImages);
+verifyEqual(testCase, objCamera.FocalLength, [500, 600]);
+verifyEqual(testCase, bMask, logical([1, 0, 1]));
+
+objRoundTrip = SReferenceImagesDataset.FromSimulationStates(arrSimStates, ...
+    objCamera=objCamera, ...
+    bImageAcquisitionMask=bMask, ...
+    dManoeuvresStartTimestamps=dManStart, ...
+    dManoeuvresDeltaV_W=dManDeltaV, ...
+    dManoeuvresTimegrids=dManTimegrids, ...
+    dEarthPosition_W=data.dEarthPosition_W, ...
+    enumWorldFrame="IN", ...
+    charLengthUnits="km");
+
+verifyMissionDatasetMatches(testCase, objRoundTrip, objImages, 1e-9);
+verifyEqual(testCase, objRoundTrip.objCamera.FocalLength, [500, 600]);
+verifyEqual(testCase, objRoundTrip.bImageAcquisitionMask, logical([1, 0, 1]));
+end
+
+function testSpacecraftPoseInTargetAndBodyAxes(testCase)
+% Three quarter turns about different axes. World components of the axes:
+%   target, at [10; 0; 0]:            x = +Y, y = -X, z = +Z
+%   additional body, at [10; 5; -3]:  x = +Z, y = +Y, z = -X
+%   spacecraft, at [10; 5; 0]:        x = +X, y = +Z, z = -Y
+% The columns of the expected rotations are the spacecraft axes in the axes of the target or of the body.
+dDCM_TBfromW   = [0, 1, 0; -1, 0, 0; 0, 0, 1];
+dDCM_BodyFromW = [0, 0, 1; 0, 1, 0; -1, 0, 0];
+dDCM_SCfromW   = [1, 0, 0; 0, 0, 1; 0, -1, 0];
+objDataset = SReferenceMissionDesign(EnumFrameName.IN, 0, [10; 5; 0; 0; 2; 0], dDCM_TBfromW, [10; 0; 0], ...
+    [1.5e11; 0; 0], zeros(3, 1), "dDCM_SCfromW", dDCM_SCfromW);
+objDataset.cellAdditionalBodiesPos_W = {[10; 5; -3]};
+objDataset.cellAdditionalBodiesDCM_TBfromW = {dDCM_BodyFromW};
+
+objState = SReferenceMissionDesign.toSimulationStates(objDataset);
+
+verifyEqual(testCase, objState.objCameraPose_TB.translation(), [5; 0; 0]);
+verifyEqual(testCase, objState.objCameraPose_TB.dVelocity_Frame, [2; 0; 0]);
+verifyEqual(testCase, objState.objCameraPose_TB.rotation(), [0, 0, -1; -1, 0, 0; 0, 1, 0], 'AbsTol', 1e-15);
+
+% x of the spacecraft is -z of the body, y is +x and z is -y
+verifyEqual(testCase, objState.obj3rdCameraPose_TB(1).translation(), [3; 0; 0]);
+verifyEqual(testCase, objState.obj3rdCameraPose_TB(1).rotation(), [0, 1, 0; 0, 0, -1; -1, 0, 0], 'AbsTol', 1e-15);
 end
 
 function testImagesDatasetKeepsSourceRates(testCase)

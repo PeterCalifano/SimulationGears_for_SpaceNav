@@ -38,23 +38,24 @@ function [o_dUVpixCoord, o_dDCM_fromINtoCAM] = pinholeProjectArrayHP(i_dKcam, i_
 % 13-09-2023    Pietro Califano     Modification to compute the DCM once,
 %                                   given as second output.
 % 15-09-2023    Pietro Califano     Validated against Hera GNC filter models.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Project more than 65535 points.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % [-]
 % -------------------------------------------------------------------------------------------------------------
 %% Function code
 % Get size of input (how many points to project)
-Npoints = uint16(size(i_dPosPoint_IN, 2));
+ui32NumPoints = uint32(size(i_dPosPoint_IN, 2));
 
 % Uninitialized memory allocation for codegen
-o_dUVpixCoord = coder.nullcopy(zeros(2, Npoints));
+o_dUVpixCoord = coder.nullcopy(zeros(2, ui32NumPoints));
 d_PosPointTmp_IN = coder.nullcopy(zeros(3, 1));
 
 % Convert attitude from quaternion to DCM
 o_dDCM_fromINtoCAM = transpose(Quat2DCM(i_dqCAMwrtIN, true));
 
 % Compute pixel coordinates
-for idP = 1:Npoints
+for idP = 1:ui32NumPoints
 
     % Extract position vector of point to project
     d_PosPointTmp_IN(1:3) = i_dPosPoint_IN(1:3, idP);

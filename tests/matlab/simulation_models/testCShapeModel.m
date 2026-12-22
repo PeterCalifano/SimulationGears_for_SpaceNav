@@ -1,12 +1,13 @@
 classdef testCShapeModel < matlab.unittest.TestCase
     %% DESCRIPTION
-    % Check the mesh reduction of CShapeModel, the search for MICE by the DSK loader and the deprecated
+    % Check the mesh reduction of CShapeModel, the DSK loader and its search for MICE, and the deprecated
     % LoadModelFromObj entry point.
     % -------------------------------------------------------------------------------------------------------------
     %% CHANGELOG
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Split from testCShapeModelSimplifyMesh; its reader
     %                                              cases are in testLoadShapeMesh, its DefineShapeModel
     %                                              cases in testDefineShapeModel.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Read a DSK file.
     % -------------------------------------------------------------------------------------------------------------
 
     methods (Test)
@@ -80,6 +81,22 @@ classdef testCShapeModel < matlab.unittest.TestCase
             end
         end
 
+        function testDskFileGivesMeshInMetres(testCase)
+            % The octahedron of the file has semi-axes of 1, 2 and 3 km. Its volume is 4/3 * 1 * 2 * 3 = 8 km^3.
+            testCase.assumeNotEmpty(which('cspice_dskw02'), 'Needs the MICE toolbox on the path.');
+            dVertices_km = [1, -1, 0, 0, 0, 0; 0, 0, 2, -2, 0, 0; 0, 0, 0, 0, 3, -3];
+            i32Faces = int32([1, 3, 2, 4, 3, 2, 4, 1; 3, 2, 4, 1, 1, 3, 2, 4; 5, 5, 5, 5, 6, 6, 6, 6]);
+            charDskPath = WriteDsk_(testCase, dVertices_km, i32Faces);
+            testCase.addTeardown(@() cspice_unload(charDskPath));
+
+            objShapeModel = CShapeModel("cspice", charDskPath, "km", "m", true, "octahedron", true);
+
+            testCase.verifyEqual(objShapeModel.dVerticesPos, 1000 * dVertices_km);
+            testCase.verifyEqual(objShapeModel.ui32triangVertexPtr, uint32(i32Faces));
+            testCase.verifyEqual(ComputeMeshModelVolumeAndCoM(objShapeModel.ui32triangVertexPtr.', ...
+                objShapeModel.dVerticesPos.'), 8e9, 'RelTol', 1e-14);
+        end
+
         function testDeprecatedReaderReturnsMesh(testCase)
             objFolder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
             charObjPath = fullfile(string(objFolder.Folder), "triangle.obj");
@@ -104,6 +121,21 @@ ui32NumFaces = uint32(size(dFaces, 1));
 objFolder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
 charObjPath = fullfile(string(objFolder.Folder), "sphere.obj");
 writelines([compose("v %.17g %.17g %.17g", dVertices); compose("f %d %d %d", dFaces)], charObjPath);
+end
+
+function charDskPath = WriteDsk_(testCase, dVertices, i32Faces)
+%% DESCRIPTION
+% Write a mesh as one type 2 segment of a DSK file that covers all longitudes and latitudes.
+% -------------------------------------------------------------------------------------------------------------
+objFolder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+charDskPath = char(fullfile(objFolder.Folder, 'octahedron.bds'));
+[dSpatialIndex, i32SpatialIndex] = cspice_dskmi2(dVertices, i32Faces, 2, 1, 1000, 1000, 1000, true, 200000);
+dCoordinateParams = zeros(10, 1);
+[dMinRadius, dMaxRadius] = cspice_dskrb2(dVertices, i32Faces, 1, dCoordinateParams);  % 1: latitudinal
+i32Handle = cspice_dskopn(charDskPath, 'octahedron', 0);
+cspice_dskw02(i32Handle, 399, 1, 2, 'J2000', 1, dCoordinateParams, -pi, pi, -pi/2, pi/2, dMinRadius, ...
+    dMaxRadius, -1e9, 1e9, dVertices, i32Faces, dSpatialIndex, i32SpatialIndex);
+cspice_dskcls(i32Handle, true);
 end
 
 function charRoot = WriteMiceStandIn_(charRoot, charErrorId)

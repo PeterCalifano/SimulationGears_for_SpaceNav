@@ -6,6 +6,7 @@ classdef testFitSpherHarmCoeffToPolyhedrGrav < matlab.unittest.TestCase
     %% CHANGELOG
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Add closed-form cube coefficients; replace repeated
     %                                                 cache and smoke cases by one OBJ workflow.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Fit samples on the polar axis and beside it.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % FitGravityFieldExtSHEcoefficients, FitSpherHarmCoeffToPolyhedrGrav, CShapeModel,
@@ -18,19 +19,22 @@ classdef testFitSpherHarmCoeffToPolyhedrGrav < matlab.unittest.TestCase
 
     methods (Test)
         function testKnownCoefficientsAreRecovered(self)
-            % Sample a random degree-six field on shells and solve for its coefficients.
+            % Sample a random degree-six field on shells, on the polar axis and just beside it, and solve for
+            % its coefficients.
             ui32Degree = uint32(6);
             dCoefficients = BuildRandomCoefficients_(ui32Degree, 16);
             dGravParam = 3.986004418e5;
             dBodyRadius = 6378.137;
             dSamplePos_TB = GenerateShellPointSet( ...
                 dBodyRadius * [1.20, 1.45, 1.90, 2.60], uint32([140, 140, 140, 140]), 0.0);
+            dSamplePos_TB = [dSamplePos_TB, 1.3 * dBodyRadius * [0, 0, 1e-9, 3e-5; 0, 0, 2e-9, -4e-5; 1, -1, 1, -1]];
             [dPotential, dAccel_TB] = EvalExtSphHarmSamplesInTargetFrame( ...
                 dSamplePos_TB, ui32Degree, dCoefficients, dGravParam, dBodyRadius);
 
             [dFitted, strFitInfo] = FitGravityFieldExtSHEcoefficients( ...
                 dSamplePos_TB, dPotential, dAccel_TB, ui32Degree, dGravParam, dBodyRadius);
             self.verifyEqual(dFitted, dCoefficients, 'AbsTol', 1e-15);
+            self.verifyLessThan(strFitInfo.dAccRMSrel, 1e-12);  % The samples are exact
             self.verifyEqual(strFitInfo.ui32Rank, uint32(45));  % (6 + 1)^2 - 4 coefficients
             self.verifyFalse(strFitInfo.bUsedLeastNorm);
         end

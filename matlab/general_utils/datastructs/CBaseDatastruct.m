@@ -22,6 +22,9 @@ classdef (Abstract) CBaseDatastruct % < matlab.mixin.Copyable
     % 07-01-2026    Pietro Califano     Minor fixes before pull request
     % 29-06-2026    Pietro Califano     Harden export of non-datastruct runtime objects.
     % 07-10-2026    Pietro Califano, Codex (GPT-6)  Exclude transient runtime caches from object exports.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Write JSON files without format conversion; remove
+    %                                                 setDataMember, which returned no object. Load an
+    %                                                 object from its own struct in strict mode.
     % -------------------------------------------------------------------------------------------------------------
     %% METHODS
     % [-]
@@ -66,21 +69,6 @@ classdef (Abstract) CBaseDatastruct % < matlab.mixin.Copyable
         %     % TODO: method to query a field at a given time ID in time grid
         % 
         % end
-
-        % SETTERS
-        function setDataMember(self, charMemberNames, dataValues)
-            arguments
-                self
-                charMemberNames
-                dataValues
-            end
-            for idx = 1:length(charMemberNames)
-                % TODO: check if field exists
-
-                self.(charMemberNames{idx}) = dataValues{idx};
-            end
-
-        end
 
         % METHODS
         % Dump "to" methods
@@ -134,7 +122,9 @@ classdef (Abstract) CBaseDatastruct % < matlab.mixin.Copyable
             % 3) For each provided field:
             %    - If target property is a CBaseDatastruct (or array/cell thereof), recurse.
             %    - Else, try safe casting to the existing property class (if any default set).
-            % 4) For strict mode: error on unexpected fields or missing properties without defaults.
+            % 4) For strict mode: error on unexpected fields or missing properties without defaults. The
+            %    bookkeeping properties of CBaseDatastruct are not required. toStruct() leaves out empty
+            %    values, so an object with an empty property of its own fails here.
             % 5) Return the populated instance.
             arguments
                 self     (1,1) {mustBeA(self, "CBaseDatastruct")}
@@ -181,8 +171,9 @@ classdef (Abstract) CBaseDatastruct % < matlab.mixin.Copyable
             if bStrictMissing
                 % Consider a property missing if it has no value and no default.
                 % We detect defaults from the current instance state (post-assignment).
-                for idp = 1:numel(cellPropNames)
-                    charP = cellPropNames{idp};
+                cellRequiredPropNames = setdiff(cellPropNames, properties('CBaseDatastruct'), 'stable');
+                for idp = 1:numel(cellRequiredPropNames)
+                    charP = cellRequiredPropNames{idp};
                     if ~isprop(self, charP) 
                         continue; 
                     end 
@@ -883,7 +874,7 @@ classdef (Abstract) CBaseDatastruct % < matlab.mixin.Copyable
 
                     % Write to file
                     fileID = fopen(charFilename, 'w');
-                    fprintf(fileID, charJsonParsed, 'char');
+                    fprintf(fileID, '%s', charJsonParsed);
                     fclose(fileID);
 
                 otherwise

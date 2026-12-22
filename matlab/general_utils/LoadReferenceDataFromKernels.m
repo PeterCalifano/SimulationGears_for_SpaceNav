@@ -86,6 +86,8 @@ end
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 25-06-2025        Pietro Califano     Derived from LoadReferenceRCS1 and generalized for any SPK kernel
+% 22-12-2026        Pietro Califano, Claude (Opus 5.6)  Return the Earth position from the reference centre,
+%                                                          not its opposite.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % SReferenceImagesDataset; SReferenceMissionDesign
@@ -242,7 +244,7 @@ end
 
 try
     % Earth position in World frame from reference centre
-    dEarthPosition_WorldFrame = - cspice_spkpos('EARTH', dAbsTimegrid_ET, char(enumWorldFrame), 'NONE', varReferenceCentre);
+    dEarthPosition_WorldFrame = cspice_spkpos('EARTH', dAbsTimegrid_ET, char(enumWorldFrame), 'NONE', varReferenceCentre);
 catch ME
     warning('Attempt to retrieve Earth position failed with error: %s', string(ME.message) );
 end

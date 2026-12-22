@@ -24,6 +24,7 @@ classdef CShapeModel < CBaseDatastruct
     % 07-10-2026    Pietro Califano, Codex (GPT-6)  Reuse prepared caches and exclude them from exports.
     % 14-11-2026    Pietro Califano, Claude Opus 5.5  Read all OBJ data through LoadShapeMesh and
     %                                   remove the second OBJ parser.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Store the int32 plates of a DSK file as uint32.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % CBaseDatastruct, EnumLengthUnits, LoadShapeMesh, FitSpherHarmCoeffToPolyhedrGrav,
@@ -669,13 +670,13 @@ classdef CShapeModel < CBaseDatastruct
             % Get number of vertices and triangles
             [nVertices, nTriangles] = cspice_dskz02(kernelhandle, dladsc);
             % Get triangles from SPICE (p: plates)
-            ui32TrianglesVertices = cspice_dskp02(kernelhandle, dladsc, 1, nTriangles);
+            i32TrianglesVertices = cspice_dskp02(kernelhandle, dladsc, 1, nTriangles);
 
             % Get vertices from SPICE (v: vertices)
             dModelVertices = cspice_dskv02(kernelhandle, dladsc, 1, nVertices);
 
             % Assign data to object attributes
-            self.ui32triangVertexPtr = ui32TrianglesVertices;
+            self.ui32triangVertexPtr = uint32(i32TrianglesVertices);
             self.dVerticesPos        = dModelVertices;
             self = self.UpdateDerivedGeometry_();
 

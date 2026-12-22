@@ -16,6 +16,9 @@ classdef SReferenceMissionDesign < CBaseDatastructWithTimes
     % 13-08-2026    Pietro Califano, Codex gpt-5.6     Carry source-provided target angular velocity.
     % 13-08-2026    Pietro Califano, Codex gpt-5.6     Resolve target spin-axis provenance with a +Z default.
     % 23-08-2026    Pietro Califano, Codex             Correct the active body-to-inertial rate convention.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Give simulation states the position relative to the
+    %                                                 target in target axes, and correct the attitude
+    %                                                 in the axes of the target and additional bodies.
     % -------------------------------------------------------------------------------------------------------------
     %% METHODS
     % [-]
@@ -777,10 +780,12 @@ classdef SReferenceMissionDesign < CBaseDatastructWithTimes
             % Method to convert from dataset object to simulation states array
 
             if isempty(which('CSimulationState'))
-                error('SReferenceMissionDesign:MissingDependency', 'CSimulationState is not on the MATLAB path. Add nav-backend/matlab/src/datastructs to use this conversion.');
+                error('SReferenceMissionDesign:MissingDependency', ...
+                    'CSimulationState is not on the MATLAB path. Run SetupSimGears to add it.');
             end
             if isempty(which('SNavState'))
-                error('SReferenceMissionDesign:MissingDependency', 'SNavState is not on the MATLAB path. Add nav-backend/matlab/src/datastructs to use this conversion.');
+                error('SReferenceMissionDesign:MissingDependency', ...
+                    'SNavState is not on the MATLAB path. Run SetupSimGears to add it.');
             end
 
             % Get number of states
@@ -822,9 +827,9 @@ classdef SReferenceMissionDesign < CBaseDatastructWithTimes
                 objTargetPose_W = SPose3(objDataset.dTargetPosition_W(:, idT), dDCM_TBfromW');
 
                 % Initial camera and target instances in target frame
-                dPos_TB = dDCM_TBfromW * dPos_W;
+                dPos_TB = dDCM_TBfromW * (dPos_W - objDataset.dTargetPosition_W(:, idT));
                 dVel_TB = dDCM_TBfromW * dVel_W;
-                dDCM_SCfromTB = dDCM_TBfromW * dDCM_SCfromW;
+                dDCM_SCfromTB = dDCM_SCfromW * dDCM_TBfromW';
                 objCameraPose_TB = SNavState(dTimestamp, dPos_TB, dVel_TB, dDCM_SCfromTB');
 
                 % Assemble simulation state entry
@@ -866,7 +871,7 @@ classdef SReferenceMissionDesign < CBaseDatastructWithTimes
                         objState.obj3rdTargetPose_W(idB) = SPose3(dPosBody_W, dDCM_BodyFromW');
 
                         dPosCamFromBody = dDCM_BodyFromW * (dPos_W - dPosBody_W);
-                        dDCM_CamFromBody = dDCM_BodyFromW * dDCM_SCfromW;
+                        dDCM_CamFromBody = dDCM_SCfromW * dDCM_BodyFromW';
                         objState.obj3rdCameraPose_TB(idB) = SPose3(dPosCamFromBody, dDCM_CamFromBody');
                     end
 

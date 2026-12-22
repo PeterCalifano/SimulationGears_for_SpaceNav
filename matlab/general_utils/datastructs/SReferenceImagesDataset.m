@@ -14,6 +14,9 @@ classdef SReferenceImagesDataset < SReferenceMissionDesign % TODO the name of th
     % 29-06-2025    Pietro Califano     Complete extension to handle multiple bodies data
     % 22-12-2025    Pietro Califano     Extend conversion pipeline with intermediate representation class
     % 29-09-2026    Pietro Califano, Codex gpt-6    Preserve target rates and units during conversion.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Return the image mask from toSimulationStates. Pass
+    %                                                 the delta-V of FromSimulationStates under the name
+    %                                                 that the base class expects.
     % -------------------------------------------------------------------------------------------------------------
     %% METHODS
     % Construct directly or convert mission-design and simulation-state datasets through the static adapters.
@@ -148,7 +151,7 @@ classdef SReferenceImagesDataset < SReferenceMissionDesign % TODO the name of th
                 kwargs.enumWorldFrame               (1,:)     char = ""
                 kwargs.dManoeuvresTimegrids         (3,:)     double {mustBeNumeric} = []
                 kwargs.dManoeuvresStartTimestamps   (1,:)     double {mustBeNumeric} = []
-                kwargs.dManoeuvresDeltaV_SC         (3,:)     double {mustBeNumeric} = []
+                kwargs.dManoeuvresDeltaV_W          (3,:)     double {mustBeNumeric} = []
                 kwargs.dEarthPosition_W             double {mustBeNumeric} = []
                 kwargs.cellAdditionalBodiesTags     cell = {}
                 kwargs.cellAdditionalTargetFrames   cell = {}
@@ -162,7 +165,7 @@ classdef SReferenceImagesDataset < SReferenceMissionDesign % TODO the name of th
                                                     "enumWorldFrame", kwargs.enumWorldFrame, ...
                                                     "dManoeuvresTimegrids", kwargs.dManoeuvresTimegrids, ...
                                                     "dManoeuvresStartTimestamps", kwargs.dManoeuvresStartTimestamps, ...
-                                                    "dManoeuvresDeltaV_SC", kwargs.dManoeuvresDeltaV_SC, ...
+                                                    "dManoeuvresDeltaV_W", kwargs.dManoeuvresDeltaV_W, ...
                                                     "dEarthPosition_W", kwargs.dEarthPosition_W, ...
                                                     "cellAdditionalBodiesTags", kwargs.cellAdditionalBodiesTags, ...
                                                     "cellAdditionalTargetFrames", kwargs.cellAdditionalTargetFrames, ...
@@ -200,7 +203,7 @@ classdef SReferenceImagesDataset < SReferenceMissionDesign % TODO the name of th
             
             % This class specific attributes
             objCamera             = objDataset.objCamera;
-            bImageAcquisitionMask = self.bImageAcquisitionMask;
+            bImageAcquisitionMask = objDataset.bImageAcquisitionMask;
 
         end
 

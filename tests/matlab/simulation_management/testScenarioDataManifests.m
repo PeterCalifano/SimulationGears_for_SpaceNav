@@ -114,7 +114,7 @@ classdef testScenarioDataManifests < matlab.unittest.TestCase
 
         function testTrackedManifestsAgreeWithRegistry(testCase)
             % The registry points to every manifest in the data folder. Both give the same default shape, body
-            % frame and metakernel. The Eros manifest does not list its metakernel.
+            % frame and metakernel.
             charDataRoot = fullfile(fileparts(fileparts(fileparts(fileparts(mfilename('fullpath'))))), 'data');
             strFiles = dir(fullfile(charDataRoot, 'scenarios', '*', 'manifest.json'));
             charManifests = strings(1, 0);
@@ -137,7 +137,7 @@ classdef testScenarioDataManifests < matlab.unittest.TestCase
                     charScenarioName);
 
                 charMetaKernel = string(strSpec.charDefaultSpiceMetaKernelRelativePath);
-                if strlength(charMetaKernel) > 0 && string(charScenarioName) ~= "Eros"
+                if strlength(charMetaKernel) > 0
                     testCase.verifyTrue(ismember(charMetaKernel, string({strAssets.local_path})), charScenarioName);
                 end
             end

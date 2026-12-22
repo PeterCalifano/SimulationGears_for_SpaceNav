@@ -17,6 +17,7 @@ function objTests = testCameraImageErrors()
 % 19-10-2026  Pietro Califano, Codex GPT-6  Verify resolved detector normalization levels.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check statistics instead of a copy of the pipeline.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check that a bloom leaves the other direction dark.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % ApplyCameraImageErrors, SImageErrorsPipelineSettings, Image Processing and Statistics Toolboxes.
@@ -160,7 +161,7 @@ verifyEqual(testCase, ApplyCameraImageErrors([10.4, 10.6], objSettings), uint8([
 end
 
 function testBloomSpreadsFromSaturatedPixel(testCase)
-% One saturated pixel in a dark 15x15 image blooms to a 13-pixel disk, or along its row and column.
+% One saturated pixel in a dark 15x15 image blooms to a 13-pixel disk, along its row or along its column.
 strBefore = rng;
 objCleanup = onCleanup(@() rng(strBefore));
 ui8Input = repmat(uint8(10), 15, 15);
@@ -176,14 +177,14 @@ bDisk = abs(dColumns) + abs(dRows) <= 2;
 verifyEqual(testCase, ui8Image(bDisk), repmat(uint8(255), 13, 1));
 verifyEqual(testCase, ui8Image(~bDisk), repmat(uint8(10), 212, 1));
 
-% The two neighbours along the named line brighten; nothing off the cross changes
-cellCases = {"row", [113 - 15, 113 + 15]; "col", [113 - 1, 113 + 1]};
+% The two neighbours along the named line brighten; nothing off this line changes
+cellCases = {"row", [113 - 15, 113 + 15], dRows == 0; "col", [113 - 1, 113 + 1], dColumns == 0};
 for ui32CaseIdx = uint32(1):uint32(2)
     objSettings.charBloomType = cellCases{ui32CaseIdx, 1};
     objSettings.dPartialBloomFraction = 0.2;
     ui8Image = ApplyCameraImageErrors(ui8Input, objSettings);
     verifyGreaterThan(testCase, ui8Image(cellCases{ui32CaseIdx, 2}), uint8(10));
     verifyEqual(testCase, ui8Image(8, 8), uint8(255));
-    verifyEqual(testCase, ui8Image(dColumns ~= 0 & dRows ~= 0), repmat(uint8(10), 196, 1));
+    verifyEqual(testCase, ui8Image(~cellCases{ui32CaseIdx, 3}), repmat(uint8(10), 210, 1));
 end
 end

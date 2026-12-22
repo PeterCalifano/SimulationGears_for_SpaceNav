@@ -10,6 +10,7 @@ classdef CTargetEmulator < CSceneObject
     % 09-11-2024        Pietro Califano     Improved design and robustness of points generation and
     %                                       retrieval methods.
     % 15-11-2025        Pietro Califano     Minor revision of constructor
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Give the pose of the constructor to GetPose.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % [-]
@@ -72,8 +73,8 @@ classdef CTargetEmulator < CSceneObject
             self.dPointsPositionsGT_TB = zeros(3, ui32NumOfPointsGT, 'double');
             self.i32LandmarksID        = zeros(1, ui32NumOfPointsGT, 'int32');
 
-            % Store pose3 object
-            self.objPose3_WorldFromPoseFrame = objPose3_WorldFromPoseFrame;
+            % Store the pose
+            self = self.SetPose3(objPose3_WorldFromPoseFrame);
             
             if ui32NumOfPointsGT > 0
                 self.ui32NumOfPointsGT = ui32NumOfPointsGT;

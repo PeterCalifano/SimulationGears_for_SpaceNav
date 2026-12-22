@@ -6,6 +6,7 @@ classdef testExtSHE_CrossValidation < matlab.unittest.TestCase
     %% CHANGELOG
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Replace the comparison with the deprecated evaluator
     %                                                 by Legendre sums; build one MEX for all entry points.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Reject the spherical gradient on the polar axis.
     % -------------------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % EvalExtSphHarmExpInTargetFrame, EvalExtSphericalHarmExpCore,
@@ -169,7 +170,8 @@ classdef testExtSHE_CrossValidation < matlab.unittest.TestCase
         end
 
         function testInvalidInputsAreRejected(self)
-            % Reject the origin and a table with fewer rows than the requested degree needs.
+            % Reject the origin, a table with fewer rows than the requested degree needs, and a spherical
+            % gradient on the polar axis, where it does not define the horizontal components.
             dPosition = [4000; 3000; 4500];
             cellConstants = {self.dMuEarth, self.dRadiusEarth};
             self.verifyError(@() EvalJac_ExtSphHarmExpInTargetFrame( ...
@@ -187,6 +189,8 @@ classdef testExtSHE_CrossValidation < matlab.unittest.TestCase
             self.verifyError(@() EvalExtSphericalHarmExpCore( ...
                 7000, 0, 0, uint32(4), zeros(3, 2), cellConstants{:}), ...
                 'EvalExtSphericalHarmExpCore:InsufficientCoefficients');
+            self.verifyError(@() MapSphericalGradientToCartesian([0; 0; -7000], [1; 2; 0]), ...
+                'MapSphericalGradientToCartesian:PolarAxis');
         end
     end
 end

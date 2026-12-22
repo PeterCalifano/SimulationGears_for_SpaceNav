@@ -15,7 +15,7 @@ that private folder to the search path.
 | `EvalExtSphHarmSamplesInTargetFrame` | Evaluate a set of positions for fitting and diagnostics. |
 | `BuildExtSphHarmExpBasis` | Build coefficient-linear potential and spherical-gradient matrices for least-squares fitting. |
 | `EvalExtSphericalHarmExpCore` | Apply coefficients to that basis and expose spherical-gradient and Legendre outputs; retain the existing MEX interface and comparison implementation. |
-| `MapSphericalGradientToCartesian` | Convert spherical-gradient outputs for the basis/fitting implementation. |
+| `MapSphericalGradientToCartesian` | Convert spherical-gradient outputs for the basis/fitting implementation. It fails on the polar axis, where they do not define the horizontal components. |
 | `GetSphHarmNormalizationFactors` | Convert between normalized and repository-native coefficient conventions. |
 | `RescaleSphericalHarmonicsReferenceRadius` | Change the coefficient reference radius while preserving the represented field. |
 | `SSphericalHarmonicsGravityData` | Validate and serialize model data, units and coefficient conventions. |

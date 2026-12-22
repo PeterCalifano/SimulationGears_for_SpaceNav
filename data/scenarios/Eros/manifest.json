@@ -82,6 +82,94 @@
       "size_gb": 0.022744983,
       "fidelity": "normal_albedo_to_linear_lambertian",
       "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "naif0012_lsk",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/kernels/naif0012.tls",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/lsk/",
+      "download_url": "",
+      "sha256": "f15293b0747e5fb01a865596281cb0534f7c77274e78184bd64260cc92be3706",
+      "size_gb": 5.409e-06,
+      "fidelity": "naif_generic_current_crlf_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "gm_de440_pck",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/kernels/gm_de440.tpc",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc",
+      "sha256": "924ddf4fb9ead9fe8a1aa55780bcabde40b09d00065d58226e24b68d8092f140",
+      "size_gb": 1.2406e-05,
+      "fidelity": "naif_generic_current",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "de432s_planetary_ephemeris_spk",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/kernels/de432s.bsp",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de432s.bsp",
+      "sha256": "363f32e14f5255359ac32c4d38080cf28ab55564a5e16696a75f63394b666e9b",
+      "size_gb": 0.01089536,
+      "fidelity": "standard",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "near_pck00010_pck",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/kernels/pck00010.tpc",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/pck/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/pck/pck00010.tpc",
+      "sha256": "8687bb77458d7f8261bf2843da36dcff6f4f0c2c405b5bbfed88a40a9147ab34",
+      "size_gb": 0.000128009,
+      "fidelity": "near_a_spice_6_v1_0_archive_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "eros_fixed_fk",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/kernels/eros_fixed.tf",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/fk/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/fk/eros_fixed.tf",
+      "sha256": "09414d93e3ff19e1000a24592f4f1a33f1043967b7bc7e67bc7d273faabaffa3",
+      "size_gb": 3.759e-06,
+      "fidelity": "near_a_spice_6_v1_0_archive_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "erosephem_1999004_2002181_spk",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/kernels/erosephem_1999004_2002181.bsp",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/spk/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/spk/erosephem_1999004_2002181.bsp",
+      "sha256": "1881eda4cbb1ace7acbe095580bedf27f0268f5f935e009849c580957b225b16",
+      "size_gb": 0.006327296,
+      "fidelity": "near_a_spice_6_v1_0_archive_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "erosatt_1999304_2001151_pck",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/kernels/erosatt_1999304_2001151.bpc",
+      "source_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/pck/",
+      "download_url": "https://naif.jpl.nasa.gov/pub/naif/pds/data/near-a-spice-6-v1.0/nearsp_1000/data/pck/erosatt_1999304_2001151.bpc",
+      "sha256": "26e4bc6ae54d711955b3fb300f2865c1d202ab8bd052472803519c2b1221abd2",
+      "size_gb": 0.027979776,
+      "fidelity": "near_a_spice_6_v1_0_archive_copy",
+      "required_for_shape_runnable": false
+    },
+    {
+      "asset_id": "eros_spice_metakernel",
+      "asset_type": "spice",
+      "local_path": "assets/bodies/eros/spice/mk/metakernel.mk",
+      "source_url": "local: relative paths to the kernels declared in this manifest",
+      "download_url": "",
+      "sha256": "01d66fe730c53ccd019fc7544d18fb5b65cc53ebffcb9f13ff3b088f7bfb0199",
+      "size_gb": 3.9e-07,
+      "fidelity": "local_metakernel",
+      "required_for_shape_runnable": false
     }
   ],
   "appearance_profiles": [

@@ -6,6 +6,7 @@ classdef testCTargetEmulator < matlab.unittest.TestCase
     %% CHANGELOG
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Add the header and the test comments.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test the pose and the data structure.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Give the pose to the constructor.
     % -------------------------------------------------------------------------------------------------------------
 
     properties (Constant)
@@ -72,14 +73,16 @@ classdef testCTargetEmulator < matlab.unittest.TestCase
         end
 
         function testPoseIsReturnedInEveryForm(testCase)
-            % A quarter turn about Z, set as a matrix or as a pose object. The quaternion has its vector part
-            % first and gives the frame rotation (JPL): it is [0; 0; -1; 1] / sqrt(2) or its negative.
+            % A quarter turn about Z, set as a matrix, as a pose object or in the constructor. The quaternion
+            % has its vector part first and gives the frame rotation (JPL): it is [0; 0; -1; 1] / sqrt(2) or its
+            % negative.
             dPosition_W = [1; 2; 3];
             dDCM_WfromTB = [0, -1, 0; 1, 0, 0; 0, 0, 1];
             objEmulator = CTargetEmulator(testCase.buildShapeModel_(), uint32(0));
             cellPosed = {objEmulator.SetPose(dPosition_W, dDCM_WfromTB), ...
-                objEmulator.SetPose3(SPose3(dPosition_W, dDCM_WfromTB))};
-            for dCase = 1:2
+                objEmulator.SetPose3(SPose3(dPosition_W, dDCM_WfromTB)), ...
+                CTargetEmulator(testCase.buildShapeModel_(), uint32(0), SPose3(dPosition_W, dDCM_WfromTB))};
+            for dCase = 1:3
                 [dPositionOut_W, dQuat_WfromTB] = cellPosed{dCase}.GetPose(EnumRotParams.QUAT_VSRPplus);
                 testCase.verifyEqual(dPositionOut_W, dPosition_W);
                 testCase.verifyEqual(abs(dot(dQuat_WfromTB, [0; 0; -1; 1] / sqrt(2))), 1, 'AbsTol', 1e-15);

@@ -46,6 +46,7 @@ function [varImgPostProcess, fLinearDetectorImage, dReadNoiseSigmaNorm, ...
 % 19-10-2026  Pietro Califano, Codex GPT-6  Expose signed detector signal and read-noise scale.
 % 19-10-2026  Pietro Califano, Codex GPT-6  Report the resolved signal normalization scale.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass; prefixes match the stored class.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Bloom rows only or columns only, as selected.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % Image Processing Toolbox; Statistics Toolbox for active Poisson effects.
@@ -177,6 +178,8 @@ if objErrorParams.dBloomingProbability > 0 && objErrorParams.dBloomPoissonMean >
     dLambdaBloom            = objErrorParams.dBloomPoissonMean;
     charBloomType           = objErrorParams.charBloomType;
     dPartialBloomFraction   = objErrorParams.dPartialBloomFraction;
+    dBloomProbRow           = 0;
+    dBloomProbCol           = 0;
 
     switch lower(charBloomType)
         case 'blob'
@@ -213,18 +216,26 @@ if objErrorParams.dBloomingProbability > 0 && objErrorParams.dBloomPoissonMean >
             % Clamp intensities to [0, dNUM_LEVELS]
             dImgPostProcess = max(0, min(dImgPostProcess, dNUM_LEVELS));
 
-        otherwise
+        case 'row'
+            dBloomProbRow = dBloomingProbability;
 
-            assert(dPartialBloomFraction > 0, 'ERROR: required row/col blooming but dPartialBloomFraction default value is 0!')
-            % Run simulation model for partial row/col blooming with gaussian roll-off
-            dImgPostProcess = BloomBrightRowsCols_(dImgPostProcess, ...
-                                                   dBloomingProbability, ...
-                                                   dBloomingProbability, ...
-                                                   dLambdaBloom, ...
-                                                   dLambdaBloom, ...
-                                                   dPartialBloomFraction, ...
-                                                   dPartialBloomFraction, ...
-                                                   dNUM_LEVELS);
+        case 'col'
+            dBloomProbCol = dBloomingProbability;
+    end
+
+    if dBloomProbRow > 0 || dBloomProbCol > 0
+
+        assert(dPartialBloomFraction > 0, ...
+            'ERROR: required row/col blooming but dPartialBloomFraction default value is 0!')
+        % Run simulation model for partial row/col blooming with gaussian roll-off
+        dImgPostProcess = BloomBrightRowsCols_(dImgPostProcess, ...
+                                               dBloomProbRow, ...
+                                               dBloomProbCol, ...
+                                               dLambdaBloom, ...
+                                               dLambdaBloom, ...
+                                               dPartialBloomFraction, ...
+                                               dPartialBloomFraction, ...
+                                               dNUM_LEVELS);
     end
 end
 
