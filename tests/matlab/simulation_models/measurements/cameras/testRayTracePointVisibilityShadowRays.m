@@ -19,14 +19,11 @@ classdef testRayTracePointVisibilityShadowRays < matlab.unittest.TestCase
 %% CHANGELOG
 % 29-10-2026  Pietro Califano, Claude Opus 5.5  First implementation: illumination test of points whose camera
 %                                               ray crosses no triangle.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the path setup.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
-% SetupSimGears, RayTracePointVisibility_ShadowRays.
+% RayTracePointVisibility_ShadowRays.
 % -------------------------------------------------------------------------------------------------------------
-
-properties
-    charOriginalPath
-end
 
 properties (Constant)
     % Camera intrinsics shared by the scenes: 640 x 480 pixels
@@ -35,16 +32,6 @@ properties (Constant)
     dResY = 480
     % Sun distance of the scenes [same unit as the mesh]
     dSunDistance = 1e9
-end
-
-methods (TestClassSetup)
-    function addSimulationGearsPaths(testCase)
-        testCase.charOriginalPath = path;
-        charRepoRoot = fullfile(fileparts(mfilename('fullpath')), '..', '..', '..', '..', '..');
-        addpath(fullfile(charRepoRoot, 'matlab'));
-        SetupSimGears;
-        testCase.addTeardown(@path, testCase.charOriginalPath);
-    end
 end
 
 methods (Test)

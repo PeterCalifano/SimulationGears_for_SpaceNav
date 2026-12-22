@@ -325,9 +325,10 @@ original sample. Use a point-source Sun; partial visibility is the fraction of
 unblocked samples. Apply external eclipse factors separately. This geometry
 utility leaves the existing propagation and panel-force models unchanged.
 
-Run `testComputePanelSunVisibility` after `SetupSimGears` and adding
-`tests/matlab/simulation_models` to the path. The harness checks analytic
-occlusion, transforms, unit conversion, face ordering and invalid geometry.
+Run `runtests('testComputePanelSunVisibility')` after `SetupSimGears` and adding
+`tests/matlab/simulation_models` to the path. The suite checks analytic
+occlusion, transforms, unit conversion, face ordering, invalid geometry, the
+force of ideal surfaces and the compiled force provider.
 
 ### Spacecraft SRP response tables
 

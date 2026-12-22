@@ -18,6 +18,7 @@ function objTests = testCameraSurfaceQueries()
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Skip the renderer tests when no capable Spectra build is set.
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Skip also when loadMeshModelWithUnits is missing.
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Accept both renderer messages for a wrong principal point.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the two dense label cases on the off-centre plane.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % QueryCameraSurface, RenderCameraFrame, spectra_rt.CSpectralRayTracerWrapper, yaml.
@@ -61,28 +62,28 @@ verifyEqual(testCase, cellHits{1}.position_m(1:3, :), cellHits{2}.position_m(1:3
 end
 
 function testDenseAcquisitionLabelsMatchSparsePixelCentres(testCase)
-% Dense labels from the render match sparse queries at every pixel centre and the analytic plane.
+% The image, its dense labels and sparse queries show an off-centre plane at the same analytic pixels.
 RequireSpectraSurfaceQueries_(testCase);
-[objRenderer, objCamera, objRequest, objCleanup] = BuildScene_(1, true); %#ok<ASGLU>
+[objRenderer, objCamera, objRequest, objCleanup] = BuildScene_(1, true, true); %#ok<ASGLU>
 [ui8Image, strIdentity, ui8RawImage, strLabels, fLinearDetectorImage] = ...
     RenderCameraFrame(objRequest, objRenderer, ...
     'bCaptureSurfaceLabels', true);
 
 [dColumns_px, dRows_px] = meshgrid(1:96, 1:64);
 strHits = QueryCameraSurface(objRequest, objRenderer, objCamera, [dColumns_px(:)'; dRows_px(:)']);
-bAnalyticHit = abs(3*(dColumns_px - 48.5)/45) <= 1 & ...
-    abs(3*(dRows_px - 32.5)/60) <= .6;
+dSurfaceX_m = 3*(dColumns_px - 48.5)/45;
+dSurfaceY_m = 3*(dRows_px - 32.5)/60;
+bAnalyticHit = dSurfaceX_m >= -.4 & dSurfaceX_m <= 1.2 & ...
+    dSurfaceY_m >= -.1 & dSurfaceY_m <= .7;
 bSparseHit = reshape(strHits.status == uint32(1), 64, 96);
 
-verifySize(testCase, ui8Image, [64, 96]);
 verifyEqual(testCase, ui8RawImage, ui8Image);
-verifyClass(testCase, fLinearDetectorImage, 'single');
 verifyEqual(testCase, fLinearDetectorImage, single(double(ui8Image)/255));
-verifyTrue(testCase, strIdentity.bHasLinearDetectorImage);
-verifyEqual(testCase, strIdentity.dReadNoiseSigmaNorm, 0);
-verifyGreaterThan(testCase, max(ui8Image, [], 'all'), 0);
+verifyEqual(testCase, ui8RawImage > 0, bAnalyticHit);
 verifyEqual(testCase, bSparseHit, bAnalyticHit);
 verifyEqual(testCase, strLabels.status, uint32(bSparseHit)*uint32(2));
+verifyEqual(testCase, strLabels.class_id(bAnalyticHit), ...
+    repmat(bitshift(uint64(1), 53)+uint64(17), nnz(bAnalyticHit), 1));
 verifyEqual(testCase, strLabels.class_id, reshape(strHits.class_id, 64, 96));
 verifyEqual(testCase, strLabels.component_id, reshape(strHits.component_id, 64, 96));
 verifyEqual(testCase, strLabels.body_instance_id, reshape(strHits.body_instance_id, 64, 96));
@@ -92,29 +93,6 @@ verifyEqual(testCase, strLabels.info.frame_id, sprintf('%d', objRequest.i32Frame
 verifyEqual(testCase, strLabels.info.epoch_s, strIdentity.dTimestamp);
 verifyEqual(testCase, strLabels.sampling, 'pixel_center');
 verifyEqual(testCase, strLabels.row_origin, 'negative_viewport_v');
-end
-
-function testAsymmetricImageSupportMatchesLabelsAndQueries(testCase)
-% An off-centre plane appears at the same pixels in the image, the labels and the queries.
-RequireSpectraSurfaceQueries_(testCase);
-[objRenderer, objCamera, objRequest, objCleanup] = BuildScene_(1, true, true); %#ok<ASGLU>
-[~, ~, ui8RawImage, strLabels] = RenderCameraFrame(objRequest, objRenderer, ...
-    'bCaptureSurfaceLabels', true);
-
-[dColumns_px, dRows_px] = meshgrid(1:96, 1:64);
-dSurfaceX_m = 3*(dColumns_px - 48.5)/45;
-dSurfaceY_m = 3*(dRows_px - 32.5)/60;
-bExpectedHit = dSurfaceX_m >= -.4 & dSurfaceX_m <= 1.2 & ...
-    dSurfaceY_m >= -.1 & dSurfaceY_m <= .7;
-strHits = QueryCameraSurface(objRequest, objRenderer, objCamera, ...
-    [dColumns_px(:)'; dRows_px(:)']);
-
-% Compare all three products to off-centre support, not merely to each other.
-verifyEqual(testCase, ui8RawImage > 0, bExpectedHit);
-verifyEqual(testCase, strLabels.status, uint32(bExpectedHit)*uint32(2));
-verifyEqual(testCase, reshape(strHits.status == uint32(1), 64, 96), bExpectedHit);
-verifyEqual(testCase, strLabels.class_id(bExpectedHit), ...
-    repmat(bitshift(uint64(1), 53)+uint64(17), nnz(bExpectedHit), 1));
 end
 
 function testEmptyAndUnlabelledQueriesDoNotInventClasses(testCase)

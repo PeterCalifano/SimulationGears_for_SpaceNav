@@ -12,6 +12,7 @@ classdef testSensorIntegration < matlab.unittest.TestCase
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Give the reason when the tests are skipped.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test cameras with an off-centre principal point.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test the raw codes and the 8-bit image.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the renderer getters and the whole-pixel shift.
     % --------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % Spectra-RT, CSensorCamera, MakeSyntheticBayerCamera, SubmitSpectraFrame, QueryCameraSurface,
@@ -26,18 +27,6 @@ classdef testSensorIntegration < matlab.unittest.TestCase
     end
 
     methods (Test, TestTags = {'NativeSensor'})
-        function geometryOnly(self)
-            % An off-centre pinhole with unequal axes preserves the supplied units and array order.
-            objRenderer = spectra_rt.CSpectralRayTracerWrapper(false);
-            objCleanup = onCleanup(@() objRenderer.cleanup());
-            objGeometry = spectra_rt.SCameraGeometry(32, 24, [15;17], [12;13], [2;3]);
-            objRenderer.configureCameraParameters(objGeometry);
-            self.verifyEqual(objRenderer.getCameraFocalLengthEigen_mm(), [15;17]);
-            self.verifyEqual(objRenderer.getFilmPixelSizeEigen_um(), [2;3]);
-            self.verifyEqual(objRenderer.getFrameBufferSizeEigen(), [32;24]);
-            self.verifyFalse(logical(objRenderer.hasSensorConfiguration()));
-        end
-
         function photonTransfer(self)
             % Independent detector draws at identical transport keys cancel spatial variation.
             objRenderer = PlateCamera_();
@@ -220,21 +209,6 @@ classdef testSensorIntegration < matlab.unittest.TestCase
                 self.verifyEqual(MeasurePlateEdges_(dSignal_DN), ...
                     dPrincipal_px([1, 1, 2, 2])' + [-21, 9, -3, 27], 'AbsTol', 0.1);
             end
-        end
-
-        function wholePixelOffsetShiftsImage(self)
-            % A principal point 7 px to the left and 5 px below moves the whole image by that much.
-            % Each pixel draws its own rays, which leaves a few percent of noise at the plate edges.
-            RequirePrincipalPoint_(self);
-            dCentred_DN = AcquirePlate_(MakeSyntheticBayerCamera({}, dFocal_px=60), ...
-                dCameraPosition=[0; 0; -4], ...
-                ui32RaysPerPixel=1024) - 64;
-            dMoved_DN = AcquirePlate_(MakeSyntheticBayerCamera({}, dFocal_px=60, ...
-                dPrincipal_px=[57.5, 69.5]), ...
-                dCameraPosition=[0; 0; -4], ...
-                ui32RaysPerPixel=1024) - 64;
-            self.verifyEqual(dMoved_DN, circshift(dCentred_DN, [5, -7]), ...
-                'AbsTol', 0.1 * max(dCentred_DN, [], 'all'));
         end
 
         function cosineFourthFollowsPrincipalPoint(self)

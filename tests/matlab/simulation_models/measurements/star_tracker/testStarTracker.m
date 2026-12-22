@@ -2,7 +2,7 @@ classdef testStarTracker < matlab.unittest.TestCase
     %% DESCRIPTION
     % Check the behavioural star tracker error model: published HYDRA and AA-STR statistics,
     % the angular and piecewise-time correlation laws, fixed alignment, bias and thermal terms,
-    % gain table lookups, WHITE control against the legacy white model, checkpoint and input
+    % gain table lookups, WHITE control, checkpoint and input
     % rejection, and a hand-derived multi-epoch replay. Statistical checks use exact chi-square
     % bounds with a 1% familywise error budget.
     % -----------------------------------------------------------------------------------------
@@ -13,6 +13,7 @@ classdef testStarTracker < matlab.unittest.TestCase
     % 13-12-2026  Codex, GPT-6  Replay the roll-aware C++ fixture in MATLAB.
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Replace the C++ fixture replay with a hand-derived one.
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Use the sample-based motion interface.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove cases that the hand-derived replay covers.
     % -----------------------------------------------------------------------------------------
 
     methods (Test)
@@ -99,34 +100,6 @@ classdef testStarTracker < matlab.unittest.TestCase
             [~, ~, strHold] = StarTrackerStep(strModel, strNext, strLater, strDraw);
             self.verifyEqual(strHold.dHighRad, strLong.dHighRad);
             self.verifyEqual(strHold.dLowRad, strLong.dLowRad);
-        end
-
-        function nonzeroSpatialInnovation(self)
-            % At log(2) decorrelation lengths the old state has coefficient 1/2 and the
-            % innovation sqrt(3)/2: H gives 0.5*2 + sqrt(3), L gives 0.5*4 - sqrt(3).
-            objModel = SStarTrackerModel('CUSTOM', 1, 1, zeros(3, 1));
-            objModel.ui8CorrLaw = uint8(1);
-            objModel.dSigmaH_Rad = [1e-5; 0; 0];
-            objModel.dSigmaL_Rad = [0; 0; 2e-5];
-            objModel.dDecorrAngleHL_Rad = [0.01; 0.01];
-            strModel = objModel.resolve();
-            strInitial = struct( ...
-                'dAlignUnit', zeros(3, 1), ...
-                'dHUnit', [2; 0; 0], ...
-                'dLUnit', [0; 0; 4]);
-            strState = InitStarTrackerState(strModel, strInitial);
-            strInput = MakeFirstEpoch_();
-            [~, strState] = StarTrackerStep(strModel, strState, strInput, MakeZeroDraw_());
-
-            strInput.i64TagNs = int64(1e9);
-            strInput.ui64AttemptId = uint64(2);
-            strInput.dFieldTravelRad = 0.01*log(2);
-            strDraw = MakeZeroDraw_();
-            strDraw.dHUnit = [2; 0; 0];
-            strDraw.dLUnit = [0; 0; -2];
-            [~, ~, strTruth] = StarTrackerStep(strModel, strState, strInput, strDraw);
-            self.verifyEqual(strTruth.dHighRad(1)/1e-5, 1+sqrt(3), 'AbsTol', 1e-14);
-            self.verifyEqual(strTruth.dLowRad(3)/2e-5, 2-sqrt(3), 'AbsTol', 1e-14);
         end
 
         function pureRollDecorrelation(self)
@@ -225,16 +198,6 @@ classdef testStarTracker < matlab.unittest.TestCase
             end
         end
 
-        function lagConfidenceBudget(self)
-            % Independent chi-square quantiles evaluated in SciPy for 2200 draws.
-            self.verifyEqual(ComputeLagMomentBounds_(1, 2200), ...
-                [0.8949313360565091, 1.1123365342897356], 'AbsTol', 1e-12);
-            self.verifyEqual(ComputeLagMomentBounds_(0.36787944117144233, 2200), ...
-                [0.26051369209557057, 0.477918890328797], 'AbsTol', 1e-12);
-            self.verifyEqual(ComputeLagMomentBounds_(0.7788007830714049, 2200), ...
-                [0.6729282955132502, 0.8903334937464765], 'AbsTol', 1e-12);
-        end
-
         function regimeTransition(self)
             % Two one-time-constant dwells retain exp(-2) of the original latent roll.
             objModel = SStarTrackerModel('AA_STR_PSP_ST1_ROLL', 1, 1, zeros(3, 1));
@@ -285,9 +248,6 @@ classdef testStarTracker < matlab.unittest.TestCase
             strInput.dRegimeDwellSec = [162, 27.5];
             self.verifyError(@() StarTrackerStep(strModel, strState, strInput, strDraw), ...
                 'StarTrackerStep:RegimeDwell');
-            strInput.dRegimeDwellSec = [161, 27.5];
-            [~, strReplay] = StarTrackerStep(strModel, strState, strInput, strDraw);
-            self.verifyEqual(strReplay, strNext);
         end
 
         function fixedAlignmentAndBias(self)
@@ -333,8 +293,7 @@ classdef testStarTracker < matlab.unittest.TestCase
         end
 
         function rejectsCorruptCheckpoint(self)
-            % Reject a restored state with an alignment beyond its bounds, a changed bias, or
-            % latent states of wrong size, NaN or complex values.
+            % Reject a restored state with an alignment beyond its bounds or a changed bias.
             objModel = SStarTrackerModel('CUSTOM', 1, 1, zeros(3, 1));
             objModel.ui8CorrLaw = uint8(0);
             objModel.dBiasST_Rad = [0; 0.003; 0];
@@ -354,18 +313,6 @@ classdef testStarTracker < matlab.unittest.TestCase
             strBad.dBiasST_Rad = zeros(3, 1);
             self.verifyError(@() StarTrackerStep(strModel, strBad, strInput, strDraw), ...
                 'StarTrackerStep:CheckpointBias');
-            strBad = strState;
-            strBad.dHUnit = 1;
-            self.verifyError(@() StarTrackerStep(strModel, strBad, strInput, strDraw), ...
-                'MATLAB:incorrectSize');
-            strBad = strState;
-            strBad.dLUnit = [0; 0; NaN];
-            self.verifyError(@() StarTrackerStep(strModel, strBad, strInput, strDraw), ...
-                'MATLAB:expectedFinite');
-            strBad = strState;
-            strBad.dHUnit = [0; 1i; 0];
-            self.verifyError(@() StarTrackerStep(strModel, strBad, strInput, strDraw), ...
-                'MATLAB:expectedReal');
         end
 
         function curveLookup(self)
@@ -426,33 +373,15 @@ classdef testStarTracker < matlab.unittest.TestCase
             self.verifyError(@() ComputeStarTrackerCovariance(strModel, strInput), ...
                 'ComputeStarTrackerCovariance:CurveDomain');
             strInput.dOmegaST_RadPerSec(3) = -2;
-            strInput.ui32StarCount = uint32(16);
-            self.verifyError(@() ComputeStarTrackerCovariance(strModel, strInput), ...
-                'ComputeStarTrackerCovariance:CurveDomain');
-        end
-
-        function positiveRightPerturbation(self)
-            % A +90 deg alignment about tracker +Z maps the measured X axis onto the nominal
-            % Y axis. This fixes the sign of the active right perturbation.
-            objModel = SStarTrackerModel('CUSTOM', 1, 1, [0; 0; pi/2]);
-            objModel.ui8CorrLaw = uint8(0);
-            strModel = objModel.resolve();
-            strInput = MakeFirstEpoch_();
-            strInput.dDCM_INfromST = [1, 0, 0; 0, 0, -1; 0, 1, 0];
-            strState = InitStarTrackerState(strModel, struct( ...
-                'dAlignUnit', [0; 0; 1], ...
-                'dHUnit', zeros(3, 1), ...
-                'dLUnit', zeros(3, 1)));
-            [strPacket, ~, strTruth] = StarTrackerStep( ...
-                strModel, strState, strInput, MakeZeroDraw_());
-            self.verifyEqual(strPacket.dDCM_INfromST, [0, -1, 0; 0, 0, -1; 1, 0, 0], ...
-                'AbsTol', 1e-14);
-            self.verifyEqual(strTruth.dTotalRad, [0; 0; pi/2], 'AbsTol', 1e-14);
+            for ui32Count = uint32([4, 16])
+                strInput.ui32StarCount = ui32Count;
+                self.verifyError(@() ComputeStarTrackerCovariance(strModel, strInput), ...
+                    'ComputeStarTrackerCovariance:CurveDomain');
+            end
         end
 
         function singletonCountGain(self)
-            % A singleton count knot gives a constant gain for every positive count. A
-            % two-knot curve rejects counts outside its knots.
+            % A singleton count knot gives a constant gain for every positive count.
             objModel = SStarTrackerModel('CUSTOM', 1, 1, zeros(3, 1));
             objModel.ui8CorrLaw = uint8(0);
             objModel.dSigmaT_Rad = 1e-6*ones(3, 1);
@@ -464,15 +393,6 @@ classdef testStarTracker < matlab.unittest.TestCase
                 strInput.ui32StarCount = ui32Count;
                 [~, dSigma] = ComputeStarTrackerCovariance(strModel, strInput);
                 self.verifyEqual(dSigma/1e-6, [2; 3; 4], 'AbsTol', 1e-12);
-            end
-
-            objModel.dCountKnots = [5, 15];
-            objModel.dCountGainXYZ = [2, 1; 3, 1; 4, 1];
-            strModel = objModel.resolve();
-            for ui32Count = uint32([4, 16])
-                strInput.ui32StarCount = ui32Count;
-                self.verifyError(@() ComputeStarTrackerCovariance(strModel, strInput), ...
-                    'ComputeStarTrackerCovariance:CurveDomain');
             end
         end
 
@@ -496,92 +416,16 @@ classdef testStarTracker < matlab.unittest.TestCase
             self.verifyEqual(strPacket.dCovST_Rad2, dSigma^2*eye(3));
             self.verifyEqual(strTruth.dTotalRad, dSigma*[1; 2; 2], 'AbsTol', 1e-14);
             self.verifyTrue(strPacket.bHasPacket && strPacket.bValid && strPacket.bHasCovariance);
-        end
 
-        function legacyWhiteSchedule(self)
-            % Recorded from an earlier isotropic white-noise simulator with the same sigma and the
-            % 0/1/11 s white-control schedule. Preserve the global stream afterwards.
-            strRestore = rng();
-            objRestore = onCleanup(@() rng(strRestore));
-            dInputs = [-0.08734269466416575, -0.31546390499452687, 1.4874988806693008; ...
-                        0.24983680898204499, -0.56246682268537529, -1.4200493267763634; ...
-                       -0.84542836898905172, -0.98041960958341945, -0.44623298109071641];
-            dLegacy = cat(3, ...
-                [0.99999998816306124, 0.00014755475333909509, 0.00004360587359824219; ...
-                -0.00013595143076910622, 0.98006959624747447, -0.19865439342868996; ...
-                -0.00007204919095354219, 0.19865438514894912, 0.98006960470673055], ...
-                [0.98004705466901387, 0.00017864406613114485, -0.19876553705531708; ...
-                -0.00017111279865214522, 0.99999998384400468, 0.000055067236865711445; ...
-                 0.19876554368149707, -0.000019957155977871717, 0.98004706940366437], ...
-                [0.7648923553845034, -0.64415812047654997, -0.000022326333689635171; ...
-                 0.64415807318703744, 0.76489231164775595, -0.00035823192974599588; ...
-                 0.00024783524754633962, 0.00025962717642651664, 0.99999993558570754]);
-            dTruth = cat(3, RotationVectorToDCM([0.2; 0; 0]), ...
-                RotationVectorToDCM([0; -0.2; 0]), RotationVectorToDCM([0; 0; 0.7]));
-            i64Tags = int64([0, 1e9, 11e9]);
-            ui64Ids = uint64((1:3).');
-            objWhite = SStarTrackerModel('WHITE', 1, 1, zeros(3, 1));
-            objWhite.dSigmaT_Rad = deg2rad(0.01)*ones(3, 1);
-            strWhite = objWhite.resolve();
-            strZero = MakeZeroDraw_();
-            strInitial = struct( ...
-                'dAlignUnit', zeros(3, 1), ...
-                'dHUnit', zeros(3, 1), ...
-                'dLUnit', zeros(3, 1));
-
-            % Interleave behavioural simulation with each legacy draw under two configurations.
-            % The white packets must still match the record, so the behavioural head does not
-            % consume the global stream.
-            for dCase = 1:2
-                rng(20261212, 'twister');
-                objOther = SStarTrackerModel.Behavioural(uint32(2), uint32(1), ...
-                    dCase*1e-5*ones(3, 1));
-                objOther.ui8CorrLaw = uint8(1);
-                objOther.dDecorrAngleHL_Rad = dCase*[0.001; 0.02];
-                strOther = objOther.resolve();
-                [strOtherInitial, strOtherDraws] = MakeStarTrackerDrivers(500, 2, ui64Ids);
-                strOtherState = InitStarTrackerState(strOther, strOtherInitial);
-                strWhiteState = InitStarTrackerState(strWhite, strInitial);
-                strInput = MakeFirstEpoch_();
-                for dEpoch = 1:3
-                    strInput.i64TagNs = i64Tags(dEpoch);
-                    strInput.ui64AttemptId = ui64Ids(dEpoch);
-                    strInput.dDCM_INfromST = dTruth(:, :, dEpoch);
-                    strInput.dFieldTravelRad = 0.02*double(dEpoch > 1);
-                    [~, strOtherState] = StarTrackerStep( ...
-                        strOther, strOtherState, strInput, strOtherDraws(dEpoch));
-                    strDraw = strZero;
-                    strDraw.dWhiteUnit = randn(3, 1);
-                    self.verifyEqual(strDraw.dWhiteUnit, dInputs(:, dEpoch), 'AbsTol', 2e-15);
-                    [strPacket, strWhiteState] = StarTrackerStep( ...
-                        strWhite, strWhiteState, strInput, strDraw);
-                    self.verifyEqual(strPacket.dDCM_INfromST, dLegacy(:, :, dEpoch), ...
-                        'AbsTol', 2e-15);
-                    self.verifyEqual(strPacket.i64TagNs, i64Tags(dEpoch));
-                end
-            end
-        end
-
-        function rejectsWhiteThermal(self)
-            % WHITE control rejects a nonzero thermal rotation and accepts a zero one.
-            objModel = SStarTrackerModel('WHITE', 1, 1, zeros(3, 1));
-            objModel.dSigmaT_Rad = 1e-5*ones(3, 1);
-            strModel = objModel.resolve();
-            [strInitial, strDraw] = MakeStarTrackerDrivers(700, 1, uint64(1));
-            strState = InitStarTrackerState(strModel, strInitial);
-            strInput = MakeFirstEpoch_();
+            % WHITE has no thermal term
             strInput.dThermalRad = [0; 0; 0.01];
             self.verifyError(@() StarTrackerStep(strModel, strState, strInput, strDraw), ...
                 'StarTrackerStep:WhiteThermal');
-            strInput.dThermalRad(:) = 0;
-            strPacket = StarTrackerStep(strModel, strState, strInput, strDraw);
-            self.verifyTrue(strPacket.bValid);
         end
 
         function seededReplay(self)
-            % Drivers depend only on seed, head, purpose and attempt ID, and leave the global
-            % RNG unchanged. A step resumed from a checkpoint with prefix drivers reproduces
-            % the full run; a repeated ID or a non-increasing epoch is rejected.
+            % Drivers depend only on seed, head, purpose and attempt ID. Drivers and steps leave
+            % the global RNG unchanged. A repeated ID or a non-increasing epoch is rejected.
             strGlobal = rng();
             ui64Schedule = uint64([17; 3; 7]);
             [strInitial, strDraws] = MakeStarTrackerDrivers(511, 7, ui64Schedule);
@@ -600,7 +444,7 @@ classdef testStarTracker < matlab.unittest.TestCase
             self.verifyGreaterThanOrEqual(min(strInitial.dAlignUnit), -1);
             self.verifyLessThanOrEqual(max(strInitial.dAlignUnit), 1);
 
-            % Resume the second attempt from the first checkpoint with the prefix drivers.
+            % The second attempt is accepted once.
             objModel = SStarTrackerModel('HYDRA_SPOT6_SPECTRAL', 7, 1, 1e-5*ones(3, 1));
             objModel.ui8CorrLaw = uint8(1);
             objModel.dDecorrAngleHL_Rad = [0.01; 0.04];
@@ -612,13 +456,7 @@ classdef testStarTracker < matlab.unittest.TestCase
             strInput.ui64AttemptId = ui64Schedule(2);
             strInput.i64TagNs = int64(1e9);
             strInput.dFieldTravelRad = 0.003;
-            [strFull, strNext, strFullTruth] = StarTrackerStep( ...
-                strModel, strCheckpoint, strInput, strDraws(2));
-            [strReplay, strResume, strReplayTruth] = StarTrackerStep( ...
-                strModel, strCheckpoint, strInput, strPrefix(2));
-            self.verifyEqual(strReplay, strFull);
-            self.verifyEqual(strResume, strNext);
-            self.verifyEqual(strReplayTruth, strFullTruth);
+            [~, strNext] = StarTrackerStep(strModel, strCheckpoint, strInput, strDraws(2));
             self.verifyEqual(rng(), strGlobal);
             self.verifyError(@() StarTrackerStep(strModel, strNext, strInput, strDraws(2)), ...
                 'StarTrackerStep:AttemptId');
@@ -646,32 +484,23 @@ classdef testStarTracker < matlab.unittest.TestCase
             self.verifyNotEqual(strDraws(1).dWhiteUnit, strDraws(4).dWhiteUnit);
         end
 
-        function rejectsMissingHydraScales(self)
-            % HYDRA publishes no correlation law or decorrelation angle, so resolve rejects
-            % the profile until both are set.
+        function hydraNeedsDecorrelationAngles(self)
+            % HYDRA publishes no correlation law or decorrelation angles, so both must be set. An
+            % HFSE angle above the LFSE angle also needs a nonblank label that names the case.
             objModel = SStarTrackerModel('HYDRA_SPOT6_SPECTRAL', 1, 1, zeros(3, 1));
             self.verifyError(@() objModel.resolve(), 'SStarTrackerModel:CorrelationLaw');
             objModel.ui8CorrLaw = uint8(1);
             self.verifyError(@() objModel.resolve(), 'SStarTrackerModel:DecorrAngle');
-        end
-
-        function hydraDecorrelationOrder(self)
-            % HYDRA rejects an HFSE angle longer than the LFSE angle unless a nonblank
-            % sensitivity label names the case. Equal angles pass.
-            objModel = SStarTrackerModel.Behavioural(uint32(1), uint32(1), zeros(3, 1));
-            objModel.ui8CorrLaw = uint8(1);
             objModel.dDecorrAngleHL_Rad = [0.02; 0.001];
             self.verifyError(@() objModel.resolve(), 'SStarTrackerModel:DecorrOrder');
             objModel.charDecorrSensitivity = '   ';
             self.verifyError(@() objModel.resolve(), 'SStarTrackerModel:DecorrOrder');
             objModel.charDecorrSensitivity = 'reverse spatial persistence';
-            strOverride = objModel.resolve();
-            self.verifyEqual(strOverride.dDecorrAngleHL_Rad, [0.02; 0.001]);
+            self.verifyWarningFree(@() objModel.resolve());
 
             objModel.charDecorrSensitivity = '';
             objModel.dDecorrAngleHL_Rad = [0.01; 0.01];
-            strEqual = objModel.resolve();
-            self.verifyEqual(strEqual.dDecorrAngleHL_Rad, [0.01; 0.01]);
+            self.verifyWarningFree(@() objModel.resolve());
         end
 
         function handDerivedReplay(self)

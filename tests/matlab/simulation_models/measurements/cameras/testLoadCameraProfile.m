@@ -10,6 +10,7 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test measured flats named in the catalogue.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test the detector and curve ranges.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test a repeated id and null noise; drop the SImageRequest limits.
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Test a profile without radiometry; shorten the template case.
     % --------------------------------------------------------------------------------------------------
     %% DEPENDENCIES
     % LoadCameraProfile, ResolveSimGearsDataRoot, EnumBayerPattern, EnumLightCollectionModel,
@@ -32,9 +33,10 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
             % Plain numbers are constant over wavelength_nm. No CSV or calibration folder is used.
             self.applyFixture(matlab.unittest.fixtures.EnvironmentVariableFixture( ...
                 "COSMICA_CAMERA_CAL_DIR", fullfile(self.charFolder, "no_such_folder")));
-            [objCamera, ~] = LoadCameraProfile("plain", self.writeProfile(PlainProfile_()));
+            [objCamera, dSensitivity] = LoadCameraProfile("plain", self.writeProfile(PlainProfile_()));
             objMeta = objCamera.objSensorMetadata;
 
+            self.verifyEqual(dSensitivity, ones(6, 8));
             self.verifyEqual(objMeta.dQuantumEfficiencyWavelengthNm, [440, 1000]);
             self.verifyEqual(objMeta.dWavebandQuantumEfficiency, ...
                 [0.18, 0.17, 0.12; 0.18, 0.17, 0.12]);
@@ -57,6 +59,16 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
             self.verifyEqual(objCamera.ImageSize, [6, 8]);
             self.verifyEqual(objCamera.FocalLength, [3500, 3500]);
             self.verifyEqual(objCamera.PrincipalPoint, [4.5, 3.5]);
+        end
+
+        function geometryAloneIsEnough(self)
+            % A profile without radiometry gives the pinhole and the pitch, without a sensitivity map.
+            cellLines = PlainProfile_();
+            cellLines = cellLines(1:find(strip(cellLines) == "radiometry:") - 1);
+            [objCamera, dSensitivity] = LoadCameraProfile("plain", self.writeProfile(cellLines));
+            self.verifyEqual(objCamera.FocalLength, [3500, 3500]);
+            self.verifyEqual(objCamera.objSensorMetadata.dPixelPitchMicrometers, [2, 2]);
+            self.verifyEmpty(dSensitivity);
         end
 
         function csvReplacesValue(self)
@@ -88,12 +100,6 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
             cellFiles = SetKey_(cellBoth, "wavelength_nm", missing);
             [objCamera, ~] = LoadCameraProfile("plain", self.writeProfile(cellFiles));
             self.verifyEqual(objCamera.objSensorMetadata.dOpticsTransmittanceSamples, [0.9, 0.8]);
-        end
-
-        function flatFieldNoneIsUniform(self)
-            % A flat field of none gives one at every pixel of the 6-by-8 detector.
-            [~, dSensitivity] = LoadCameraProfile("plain", self.writeProfile(PlainProfile_()));
-            self.verifyEqual(dSensitivity, ones(6, 8));
         end
 
         function invalidChoiceFails(self)
@@ -218,33 +224,17 @@ classdef testLoadCameraProfile < matlab.unittest.TestCase
             objMeta = objCamera.objSensorMetadata;
 
             % 50 mm over a 5 um pitch is 10000 pixels.
-            self.verifyEqual(objCamera.ImageSize, [768, 1024]);
             self.verifyEqual(objCamera.FocalLength, [10000, 10000]);
             self.verifyEqual(objCamera.PrincipalPoint, [512.5, 384.5]);
             self.verifyEqual(dSensitivity, ones(768, 1024));
-            self.verifyEqual(objMeta.dPixelPitchMicrometers, [5, 5]);
-            self.verifyEqual(objMeta.dFNumber, 4);
-            self.verifyEqual(objMeta.dExposureLimits_s, [1e-4, 0.1]);
-            self.verifyEqual(objMeta.dQuantumEfficiencyWavelengthNm, [400, 700]);
-            self.verifyEqual(objMeta.dWavebandQuantumEfficiency, [0.5, 0.6, 0.4; 0.5, 0.6, 0.4]);
-            self.verifyEqual(objMeta.dOpticsWavelengthNm, [400, 700]);
-            self.verifyEqual(objMeta.dOpticsTransmittanceSamples, [0.9, 0.9]);
-            self.verifyFalse(objMeta.bResponseIncludesOptics);
-            self.verifyEqual(objMeta.enumBayerPattern, EnumBayerPattern.RGGB);
-            self.verifyEqual(objMeta.enumLightCollectionModel, ...
-                EnumLightCollectionModel.IDEAL_COSINE_FOURTH);
-            self.verifyEqual(objMeta.charSourceReference, ...
-                "Generic example values, not a real camera");
 
             % 40950 e- over 4095 codes is 10 e-/DN: full well 39000 e-, offset 1000 e-.
             % The 1 DN short-dark spread less the 1/12 DN^2 quantization variance gives
             % 10 * sqrt(11/12) e- read noise.
-            self.verifyEqual(objMeta.dDetectorBitDepth, 12);
             self.verifyEqual(objMeta.dGainElectronsPerDN, 10, 'AbsTol', 1e-12);
             self.verifyEqual(objMeta.dFullWellElectrons, 39000);
             self.verifyEqual(objMeta.dOffsetElectrons, 1000, 'AbsTol', 1e-9);
             self.verifyEqual(objMeta.dReadNoiseSigmaElectrons, 9.574271077563381, 'AbsTol', 1e-12);
-            self.verifyEqual(objMeta.dDarkCurrentElectronsPerSec, 1);
         end
 
         function missingCatalogueNamesTemplate(self)

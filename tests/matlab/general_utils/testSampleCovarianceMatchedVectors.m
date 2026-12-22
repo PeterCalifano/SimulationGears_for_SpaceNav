@@ -14,6 +14,8 @@ function tests = testSampleCovarianceMatchedVectors
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 23-08-2026  Pietro Califano, Codex     First implementation.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the statistics of both distributions; merge the
+%                                                 rejection cases.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % EnumCovarianceSamplingDistribution, SampleCovarianceMatchedVectors.
@@ -22,42 +24,35 @@ function tests = testSampleCovarianceMatchedVectors
 tests = functiontests(localfunctions);
 end
 
-function testGaussianMatchesCallerStreamReference(testCase)
-dCovarianceFactor = [0.4, 0.0, 0.0; ...
-                     0.1, 0.2, 0.0; ...
-                    -0.2, 0.3, 0.5];
-dCovariance = dCovarianceFactor * transpose(dCovarianceFactor);
-ui32NumSamples = uint32(7);
-objReferenceStream = RandStream('mt19937ar', 'Seed', 2468);
-objActualStream = RandStream('mt19937ar', 'Seed', 2468);
-dExpectedSamples = dCovarianceFactor * randn(objReferenceStream, 3, double(ui32NumSamples));
+function testSamplesHaveTheirDistribution(testCase)
+% Both distributions reproduce the covariance. In units of sigma, the squared radius of a uniform solid
+% ellipsoid ends at 5. The Gaussian one is chi-squared with 3 degrees of freedom: 17.18 % lie above 5.
+dCovariance = [0.16, 0.04, -0.08; 0.04, 0.05, 0.04; -0.08, 0.04, 0.38];
 strGlobalRngBefore = rng;
+cellCases = {EnumCovarianceSamplingDistribution.GAUSSIAN, 0.1718; ...
+             EnumCovarianceSamplingDistribution.UNIFORM_SOLID_ELLIPSOID, 0};
 
-dActualSamples = SampleCovarianceMatchedVectors(objActualStream, dCovariance, ui32NumSamples, ...
-    EnumCovarianceSamplingDistribution.GAUSSIAN);
+for ui32Case = uint32(1):uint32(2)
+    objRandomStream = RandStream('mt19937ar', 'Seed', 13579);
+    dSamples = SampleCovarianceMatchedVectors(objRandomStream, dCovariance, uint32(20000), cellCases{ui32Case, 1});
 
-verifyEqual(testCase, dActualSamples, dExpectedSamples, 'AbsTol', 1.0e-15);
+    dSquaredRadii = sum(dSamples .* (dCovariance \ dSamples), 1);
+    verifyLessThan(testCase, norm(mean(dSamples, 2)), 0.02);
+    verifyLessThan(testCase, norm(cov(dSamples') - dCovariance, 'fro'), 0.05 * norm(dCovariance, 'fro'));
+    verifyEqual(testCase, mean(dSquaredRadii > 5 * (1 + 1e-12)), cellCases{ui32Case, 2}, 'AbsTol', 0.01);
+end
 verifyEqual(testCase, rng, strGlobalRngBefore);
 end
 
-function testUniformSolidEllipsoidMatchesConfiguredCovariance(testCase)
-dCovarianceFactor = [0.4, 0.0, 0.0; ...
-                     0.1, 0.2, 0.0; ...
-                    -0.2, 0.3, 0.5];
-dCovariance = dCovarianceFactor * transpose(dCovarianceFactor);
-ui32NumSamples = uint32(20000);
-objRandomStream = RandStream('mt19937ar', 'Seed', 13579);
-
-dSamples = SampleCovarianceMatchedVectors(objRandomStream, dCovariance, ui32NumSamples, ...
-    EnumCovarianceSamplingDistribution.UNIFORM_SOLID_ELLIPSOID);
-
-dWhitenedSamples = dCovarianceFactor \ dSamples;
-dSquaredRadii = sum(dWhitenedSamples.^2, 1);
-dEmpiricalCovariance = cov(transpose(dSamples), 1);
-verifyLessThanOrEqual(testCase, max(dSquaredRadii), 5.0 * (1.0 + 1.0e-12));
-verifyLessThan(testCase, ...
-    norm(dEmpiricalCovariance - dCovariance, 'fro'), ...
-    0.05 * norm(dCovariance, 'fro'));
+function testZeroVarianceAxisStaysZero(testCase)
+% A singular covariance is valid. Its axis without variance gets no error.
+for enumDistribution = [EnumCovarianceSamplingDistribution.GAUSSIAN, ...
+                        EnumCovarianceSamplingDistribution.UNIFORM_SOLID_ELLIPSOID]
+    dSamples = SampleCovarianceMatchedVectors(RandStream('mt19937ar', 'Seed', 8642), diag([1, 0, 0.25]), ...
+        uint32(50), enumDistribution);
+    verifyEqual(testCase, dSamples(2, :), zeros(1, 50));
+    verifyGreaterThan(testCase, std(dSamples([1, 3], :), 0, 2), [0.5; 0.25]);
+end
 end
 
 function testZeroSamplesValidateWithoutAdvancingStream(testCase)
@@ -86,35 +81,14 @@ verifyEqual(testCase, ...
 end
 
 function testRejectsMalformedCovariance(testCase)
+% The checks scale with the covariance, so entries of 1e-16 are judged like entries of one.
 objRandomStream = RandStream('mt19937ar', 'Seed', 1234);
-
-verifyError(testCase, @() SampleCovarianceMatchedVectors(objRandomStream, ...
-    [1.0, 0.5; 0.0, 1.0], uint32(0), EnumCovarianceSamplingDistribution.GAUSSIAN), ...
-    'SampleCovarianceMatchedVectors:NonSymmetricCovariance');
-verifyError(testCase, @() SampleCovarianceMatchedVectors(objRandomStream, ...
-    diag([1.0, -0.1]), uint32(0), EnumCovarianceSamplingDistribution.GAUSSIAN), ...
-    'SampleCovarianceMatchedVectors:NonPositiveSemidefiniteCovariance');
+for dScale = [1, 1e-16]
+    verifyError(testCase, @() SampleCovarianceMatchedVectors(objRandomStream, ...
+        dScale * [1, 0.5; 0, 1], uint32(0), EnumCovarianceSamplingDistribution.GAUSSIAN), ...
+        'SampleCovarianceMatchedVectors:NonSymmetricCovariance');
+    verifyError(testCase, @() SampleCovarianceMatchedVectors(objRandomStream, ...
+        dScale * diag([1, -0.01]), uint32(0), EnumCovarianceSamplingDistribution.GAUSSIAN), ...
+        'SampleCovarianceMatchedVectors:NonPositiveSemidefiniteCovariance');
 end
-
-function testRejectsAsymmetryRelativeToSmallCovarianceScale(testCase)
-% An absolute tolerance anchored to one would silently symmetrize this
-% covariance even though its skew part dominates the configured scale.
-objRandomStream = RandStream('mt19937ar', 'Seed', 1234);
-dAsymmetricCovariance = [1.0e-16, 1.0e-15; ...
-                         0.0,     1.0e-16];
-
-verifyError(testCase, @() SampleCovarianceMatchedVectors(objRandomStream, ...
-    dAsymmetricCovariance, uint32(0), EnumCovarianceSamplingDistribution.GAUSSIAN), ...
-    'SampleCovarianceMatchedVectors:NonSymmetricCovariance');
-end
-
-function testRejectsNegativeEigenvalueRelativeToSmallScale(testCase)
-% A negative variance remains invalid even when every covariance entry is
-% far below one in absolute units.
-objRandomStream = RandStream('mt19937ar', 'Seed', 1234);
-dIndefiniteCovariance = diag([1.0e-16, -1.0e-18]);
-
-verifyError(testCase, @() SampleCovarianceMatchedVectors(objRandomStream, ...
-    dIndefiniteCovariance, uint32(0), EnumCovarianceSamplingDistribution.GAUSSIAN), ...
-    'SampleCovarianceMatchedVectors:NonPositiveSemidefiniteCovariance');
 end

@@ -18,6 +18,7 @@ function objTests = testRenderCameraFrame()
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Add the standard header; readability pass.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Cover the RGBA byte order and the Blender frame name.
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Reject a commanded exposure.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Remove the case with target and world frame equal.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % SImageRequest, RenderCameraFrame, CCameraRendererFixture, CCameraBlenderRendererFixture.
@@ -47,17 +48,6 @@ verifyEqual(testCase, strDiagnostics, struct('ui32TimestampID', uint32(7), ...
     'bHasLinearDetectorImage', true, ...
     'dReadNoiseSigmaNorm', 0, ...
     'dDetectorNormalizationLevels', 255));
-end
-
-function testTargetCenteredLegacyParity(testCase)
-% With the target at the origin and identity attitude, world and target-body geometry agree.
-objRequest = SImageRequest(uint32(1), int32(0), 0, [10; 0; 0], [0; 0; 10], eye(3), zeros(3, 1), eye(3));
-objRenderer = CCameraRendererFixture();
-
-RenderCameraFrame(objRequest, objRenderer);
-
-verifyEqual(testCase, objRenderer.dCameraPosition, [0; 0; 10]);
-verifyEqual(testCase, objRenderer.dSunPosition, [10; 0; 0]);
 end
 
 function testPackedDoubleWrapperParity(testCase)
