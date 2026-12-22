@@ -25,8 +25,8 @@ i_dTrueAngRate          = zeros(3,1); % (3,1) double
 i_dScaleFactor          = ones(3, 1); % (3,1) double
 i_dOrthogErrMatrix      = eye(3);     % (3,3) double
 i_dConfigMat_IMUfromSCB = eye(3);     % (3,3) double
-i_dSigmaRRW             = 0.001;      % (1,1) double
-i_dSigmaARW             = 1E-5;       % (1,1) double
+i_dSigmaRRW             = 0.001;      % (1,1) double [(deg/s)/sqrt(s)], in the unit of the readings
+i_dSigmaARW             = 1E-5;       % (1,1) double [deg/sqrt(s)]
 i_dPrevBiasValue        = zeros(3,1); % (3,1) double
 
 
