@@ -195,3 +195,118 @@ do not justify unconditional delegation of the optimized legacy path.
   publication blocks.
 - Focused behavior remained green at 9/9 reader tests and 5/5 CShapeModel integration tests;
   MATLAB Code Analyzer reported zero findings across all five staged MATLAB files.
+
+## Stage 7 - Single OBJ Reader (14 Nov 2026)
+
+The Stage 3 gate kept a second triangular-OBJ parser in `CShapeModel`. This stage removes the
+duplicate. The comparison below shows that the retained parser also returned
+wrong geometry for four registered bodies.
+
+- [x] Move the bounded face-block decoder into `LoadShapeMesh` and extend its fast path to the
+  `v/vt`, `v/vt/vn` and `v//vn` syntaxes.
+- [x] Replace the full-file lookahead scan with per-run checks: every `sscanf` call must read the
+  expected number of values and leave no text unread, and unsigned indices must carry no sign.
+  This also catches a polygon that ends a face run, which a count check alone misses.
+- [x] Read vertex records with the value count of the first record, so vertex colours stay on
+  the fast path; accept CRLF line endings (`\r?$`, as in `SelectObjFaceRecords`).
+- [x] Add `bReadAuxiliary` to `LoadShapeMesh` for `vt`/`vn` values and their face indices, with
+  bound checks; reject it with repair, with STL, and for files that need the general reader.
+- [x] Reduce `CShapeModel.LoadModelFromObj` to an adapter and remove `ParseObjFaceLines_`.
+- [x] Compare HEAD and the new reader on the registered body meshes (exact equality of all six
+  outputs, two alternating timed calls each).
+- [x] Run the shape tests and `checkcode`.
+
+### Comparison on registered body meshes
+
+| Mesh | Faces | Equal | New / old time (geometry, with vt/vn) |
+| --- | ---: | --- | --- |
+| Phobos, Deimos, Enceladus, Eros UV OBJ | 3.1 M | yes | 0.90, 0.96-1.09 |
+| Mars, Saturn ellipsoid UV OBJ | 2.1 M | yes | 0.88-0.89, 0.97-0.98 |
+| Itokawa `v/vt/vn` | 3.1 M | yes | 0.77, 0.89 |
+| Apophis smoothed, Bennu v020 (plain) | 1.5 M, 0.2 M | yes | 0.92-0.96, 1.07-1.14 |
+| Toutatis `4179toutatis2.obj` (CRLF) | 40 k | no: old read 1 face | new fast path 7x faster than the general reader |
+| Arrokoth `mu69_fr2kf_hipoly.obj` (CRLF) | 101 k | no: old read 0 faces | new fast path 12x faster than the general reader |
+| Dimorphos `dimorphos_maps_km.obj` (7 objects) | 2.7 M | no: old read 476,162 of 1,335,242 vertices | 0.97, 1.11 |
+
+- MATLAB's default `regexp` dot matches newlines, so the old `^v\s+.*$` match ran from the first
+  vertex to the end of the file, and `sscanf` stopped at the first non-vertex record. Files whose
+  objects each carry their own vertex block lost all but the first block, and their faces
+  addressed missing vertices. `didymos_generated_v1_km.obj` (the registered Didymos shape) has
+  10 such blocks; `Bennu_17M_withMtl_split2_repaired.obj` keeps its vertices in one block.
+- With lineanchors, `$` matches only before `\n`, so the old face pattern matched no CRLF line.
+  The registered Toutatis and Arrokoth shapes are CRLF files.
+- Arrokoth normals read by the new reader match an independent Python read (99,950 normals,
+  index sum 15,071,287,062).
+- The only slower case is the 4,000-face Apophis mesh: 23 ms instead of 10 ms.
+
+### Tests
+
+- `testLoadShapeMesh`: five new tests (each triangle syntax with auxiliary data, CRLF with vertex
+  colours, interleaved objects, a polygon ending a face run, auxiliary-data errors).
+- `testDefineShapeModel`: registered shapes of Phobos, Deimos, Enceladus and Eros (DSK) against
+  published mean radii, Mars and Saturn against the IAU axes, metre scaling, registry SH.
+- Shape test set (10 files): 79 passed before, 98 passed after; the remaining failures were
+  outside the reader and are resolved below.
+
+### Failing tests outside the reader (14 Nov 2026)
+
+- [x] `testCScenarioRegistry/testApophisOwnsDefaultSpiceMetaKernel` expected the old
+  `scenarios/Apophis/assets` metakernel path; the registry moved it to the asset root on
+  21 Sep 2026 (`e784dbf6`). The test now expects `assets/bodies/apophis/spice/mk/metakernel.mk`.
+- [x] `testSimulationObjects` was a script that called the removed `includeDirectories` and read
+  Itokawa kernels from a local nav-backend path. Its kernel-loader and DSK steps are covered by
+  `testCSPICEkerLoader` and `testDefineShapeModel`. It is replaced by `testCTargetEmulator`, which
+  checks vertex sampling and ID or column queries on an octahedron.
+- [x] `testRayTracePointVisibility` read a removed local OBJ (`rendering-sw/data/asteroids`). It
+  now loads the registered Itokawa 64q DSK (`hayabusa_itokawa_64q_dsk`, 49,152 plates) from the
+  asset root. `test_CRadiometricRGB_RT` passes; the three MEX tests stay filtered until
+  `RayTracePointVisibility_EllipsLocalPA_MEX` and `RayTracePointVisibility_ShadowRays_MEX` are
+  built in this checkout.
+- [-] `testPreparedTriangleTracing` is not a failure: it is a plain check function with an output,
+  which `runtests` rejects as a test file, and it passes when called directly (as does
+  `testPreparedTriangleRay`). About 20 files under `tests/matlab` use this style; converting them
+  to `functiontests` is a separate repo-wide change.
+- Shape test set after these fixes: 103 passed, 0 failed, 3 filtered (MEX not built).
+
+### DefineShapeModel
+
+- [x] A body without a data manifest (Moon, Ceres) failed in every call, also with an explicit
+  `charShapeModelObjPath` or `bLoadShapeModel=false`, although the missing-shape message says an
+  explicit path bypasses the manifest. Explicit shapes and metadata-only calls now use the
+  manifest only when the data root holds it; otherwise the metadata has no asset bundle.
+- [x] A missing default shape raised `ResolveTargetAssetBundle:MissingAssetFile`, so the
+  `DefineShapeModel:MissingShapeAsset` message with the fetch command was unreachable. The shape
+  is now checked first; material and map payloads are still checked on the default load path.
+- [x] Tests updated to the current contract: the Moon default-shape test checks the explicit-shape
+  rule instead of the removed `S6_Moon/Moon.obj` default; the missing-shape test empties the asset
+  root instead of the data root; the ApophisElongated test no longer asserts a Blender path the
+  registry does not define.
+- [x] With an explicit shape path, `strShapeModelMetadata.charShapeModelInputUnits` reported the
+  bundle units, not the units used to read the file. It now reports the units used
+  (`testDefineShapeModelReportsUnitsOfExplicitShape`).
+
+### Review fixes (14 Nov 2026)
+
+- [x] `LoadShapeMesh`: trailing face comments are ignored; the face decoder keeps only the needed
+  index rows, as uint32; the 10000-run limit no longer applies when auxiliary data is read;
+  non-finite `vt` or `vn` values raise `BadObjAuxiliaryRecord`; `+` and `-` signed indices both
+  leave the fast path. Tests in `testLoadShapeMesh`.
+- [x] `DefineShapeModel`: the metadata reports the units used to read the shape; the missing-shape
+  message names the resolved asset and says that derived products have a receipt, not a download
+  URL. The bundle is still resolved twice: the second call is the file check that follows the
+  missing-shape error.
+- [x] Eros manifest: the derived albedo PNG no longer lists the source ZIP as its download.
+- [x] Tests: `testDefineShapeModel` assumes the whole bundle is installed, not only the shape;
+  `testScenarioDataManifests` checks the planetary manifest contract without installed files.
+- [x] Fetcher: an archive member or a direct download is verified before it replaces an installed
+  file; acquisition receipts record `expected_sha256` and the real `manifest_sha256`. Tests in
+  `tests/python/test_fetch_scenario_assets.py`; both fail on the previous fetcher.
+- [x] `DefineShapeModel` `auto` mode caps the requested degree at the registered degree, so
+  Enceladus (degree 3) gets its field at the default request of 4. Bodies without registry
+  coefficients still get none. Test `testAutoModeCapsDegreeAtRegisteredField`.
+- [x] The registry tests that assert default values stay as contract tests of the registry data;
+  `testCScenarioRegistry.m` and `testScenarioDataManifests.m` say so in a comment.
+- Results: shape test set 123 passed, 3 filtered (MEX not built); the runner also lists
+  `testPreparedTriangleTracing.m` as not a valid test file, as before these changes. Fetcher tests
+  18 passed. The reader comparison on every registered OBJ still gives identical output on clean
+  files.
