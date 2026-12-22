@@ -1,124 +1,122 @@
-close all
-clear
-clc
+classdef testLoadReferenceDataFromKernels < matlab.unittest.TestCase
+    %% DESCRIPTION
+    % Check LoadReferenceDataFromKernels on synthetic SPICE kernels written by the test. A spacecraft
+    % (-100001) moves at constant velocity about Eros. Eros and the Earth are fixed relative to the Sun.
+    % Eros turns about the J2000 +Z axis at 0.09 deg/s, so that its angle is 90 deg at 1000 s and
+    % 180 deg at 2000 s. All expected values follow from these numbers.
+    % MICE is required. No kernel file is needed.
+    % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Replace the script on external kernels with synthetic
+    %                                                 kernels and checks.
+    % -------------------------------------------------------------------------------------------------------------
+    %% DEPENDENCIES
+    % LoadReferenceDataFromKernels, MICE.
+    % -------------------------------------------------------------------------------------------------------------
 
+    properties (Constant)
+        dSunPosition_km = [-2e8; -1e7; 0]   % from Eros
+        dEarthPosition_km = [-2e8; 1.4e8; 0]  % from Eros
+        dVelocitySC_kmps = [1e-3; 2e-3; 0]  % relative to Eros
+    end
 
-% TEST SETUP
-dInitialRelTimestamp = 0; % DEVNOTE: this is a necessary assumption in the current implementation
-dFramesDeltaTime = 60;
-dTotalTimeDuration = 8 * 86400;
-dTimegridVect = dInitialRelTimestamp : dFramesDeltaTime : dInitialRelTimestamp + dTotalTimeDuration;
+    properties
+        charFolder (1,:) char
+    end
 
-%% test_LoadReferenceDataRCS1
-% Test original implementation tailored for RCS-1 mission
-charKernelLengthUnits = 'km';
-enumTrajName = EnumTrajectoryNames.RTO_4t1_J11p0;
+    methods (TestClassSetup)
+        function writeKernel(self)
+            self.assumeNotEmpty(which('cspice_spkw09'), 'Needs the MICE toolbox on the path.');
+            objFixture = self.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            self.charFolder = objFixture.Folder;
 
-objDataset  = LoadReferenceDataRCS1(enumTrajName, ...
-                                    dTimegridVect, ...
-                                    "J2000", "APOPHIS_FIXED", ...
-                                    "bLoadManoeuvres", true, ...
-                                    "charKernelLengthUnits", charKernelLengthUnits);
+            % Each segment holds the states of one body relative to its centre at the two end epochs
+            dEpochs = [1000; 2000];
+            dStartSC_km = [5; 0; 0];
+            dStatesSC = [dStartSC_km, dStartSC_km + 1000 * self.dVelocitySC_kmps; ...
+                         self.dVelocitySC_kmps, self.dVelocitySC_kmps];
+            dStatesEros = repmat([-self.dSunPosition_km; zeros(3, 1)], 1, 2);
+            dStatesEarth = repmat([self.dEarthPosition_km - self.dSunPosition_km; zeros(3, 1)], 1, 2);
 
+            i32Handle = cspice_spkopn(fullfile(self.charFolder, 'synthetic.bsp'), 'test', int32(0));
+            cspice_spkw09(i32Handle, int32(-100001), int32(2000433), 'J2000', 1000, 2000, 'sc', ...
+                int32(1), dStatesSC, dEpochs);
+            cspice_spkw09(i32Handle, int32(2000433), int32(10), 'J2000', 1000, 2000, 'eros', ...
+                int32(1), dStatesEros, dEpochs);
+            cspice_spkw09(i32Handle, int32(399), int32(10), 'J2000', 1000, 2000, 'earth', ...
+                int32(1), dStatesEarth, dEpochs);
+            cspice_spkcls(i32Handle);
+        end
+    end
 
-%% test_LoadReferenceDataFromKernels
-% Test on FUTURE kernels
-charKernelPathRoot = "/home/peterc/devDir/projects-DART/data/future/phase-C/kernels/mk/";
-charCurrentDir = pwd;
-cd(charKernelPathRoot)
-cspice_furnsh('kernels.mk')
-cd(charCurrentDir);
+    methods (TestMethodSetup)
+        function loadPool(self)
+            self.addTeardown(@cspice_kclear);
+            cspice_kclear();
 
-varTargetID                 = int32(-10003001);
-enumTrajectKernelName       = "kernelFUT_h600";
+            % Rotation of Eros: pole along J2000 +Z, prime meridian on +X at the epoch, 0.09 deg/s
+            cspice_pdpool('BODY2000433_POLE_RA', [270; 0; 0]);
+            cspice_pdpool('BODY2000433_POLE_DEC', [90; 0; 0]);
+            cspice_pdpool('BODY2000433_PM', [0; 0.09 * 86400; 0]);
 
-enumWorldFrame              = "J2000";
-varReferenceCentre          = "EARTH";
-enumTargetFrame             = "IAU_EARTH"; 
+            % Time constants of the public NAIF leap second kernel, which cspice_unitim reads
+            cspice_pdpool('DELTET/DELTA_T_A', 32.184);
+            cspice_pdpool('DELTET/K', 1.657e-3);
+            cspice_pdpool('DELTET/EB', 1.671e-2);
+            cspice_pdpool('DELTET/M', [6.239996; 1.99096871e-7]);
+        end
+    end
 
-charTrajKernelFolderPath    = "/home/peterc/devDir/projects-DART/data/future/phase-C/kernels/trajectories";
-varTargetBodyID             = "MOON";
+    methods (Test)
+        function relativeGridStartsAtTheKernel(self)
+            [objData, dStateSC_TB, dSunPosition_TB] = self.loadSynthetic([0, 500, 1000], ...
+                bUseKernelInitialTimestamp=true);
 
-cellAdditionalTargetsID     = {};
-cellAdditionalTargetNames   = {};
+            self.verifyEqual(objData.dTimestamps, [1000, 1500, 2000], 'AbsTol', 1e-6);
+            self.verifyEqual(objData.dRelativeTimestamps, [0, 500, 1000]);
+            self.verifyEqual(objData.dPosSC_W, [5, 5.5, 6; 0, 1, 2; 0, 0, 0], 'AbsTol', 1e-9);
+            self.verifyEqual(objData.dVelSC_W, repmat(self.dVelocitySC_kmps, 1, 3), 'AbsTol', 1e-12);
+            self.verifyEqual(objData.dTargetPosition_W, zeros(3, 3));
+            self.verifyEqual(objData.dSunPosition_W, repmat(self.dSunPosition_km, 1, 3), 'RelTol', 1e-12);
 
-charKernelLengthUnits       = "km";
-charOutputLengthUnits       = "km";
+            % The body axes at 90 and 180 deg: +X of the body is +Y, then -X of the world
+            self.verifyEqual(objData.dDCM_TBfromW(:, :, 1), [0, 1, 0; -1, 0, 0; 0, 0, 1], 'AbsTol', 1e-9);
+            self.verifyEqual(objData.dDCM_TBfromW(:, :, 3), diag([-1, -1, 1]), 'AbsTol', 1e-9);
 
+            % In the turning frame the spacecraft at 5 km also moves at 5 km * pi/2000 rad/s
+            self.verifyEqual(dStateSC_TB(:, 1), [0; -5; 0; 2e-3 - pi/400; -1e-3; 0], 'AbsTol', 1e-9);
+            self.verifyEqual(dSunPosition_TB(:, 1), [-1e7; 2e8; 0], 'AbsTol', 1);
+        end
 
-[objReferenceMissionData, dStateSC_TargetFixed, dSunPosition_TargetFixed] = LoadReferenceDataFromKernels(varTargetID, ...
-                                                                                                       enumTrajectKernelName, ...
-                                                                                                       dTimegridVect, ...
-                                                                                                       enumWorldFrame, ...
-                                                                                                       varReferenceCentre, ...
-                                                                                                       enumTargetFrame, ...
-                                                                                                       "bLoadManoeuvres", false, ...
-                                                                                                       "cellAdditionalTargetsID", cellAdditionalTargetsID, ...
-                                                                                                       "cellAdditionalTargetNames", cellAdditionalTargetNames, ...
-                                                                                                       "charKernelLengthUnits", charKernelLengthUnits,...
-                                                                                                       "charTrajKernelFolderPath", charTrajKernelFolderPath, ...
-                                                                                                       "charOutputLengthUnits", charOutputLengthUnits, ...
-                                                                                                       "varTargetBodyID", varTargetBodyID, ...
-                                                                                                       "bIsTimeGridRelative", true);
+        function absoluteGridAndMetres(self)
+            objData = self.loadSynthetic([1200, 1700], bIsTimeGridRelative=false, charOutputLengthUnits="m");
 
-%% test_BuildTimegridFromWindows
-charRootPath = "/home/peterc/devDir/projects-DART/data/future/phase-C";
-charJsonPath = fullfile(charRootPath, "acquisition_windows_data", "altitude_600km", "windows_600_01042027_VIS_Moon.json");
-dDeltaTime   = 5;
+            self.verifyEqual(objData.dTimestamps, [1200, 1700]);
+            self.verifyEqual(objData.dRelativeTimestamps, [0, 500]);
+            self.verifyEqual(objData.dPosSC_W, [5200, 5700; 400, 1400; 0, 0], 'AbsTol', 1e-6);
+            self.verifyEqual(objData.dVelSC_W, repmat([1; 2; 0], 1, 2), 'AbsTol', 1e-9);
+            self.verifyEqual(objData.dSunPosition_W(:, 1), 1000 * self.dSunPosition_km, 'RelTol', 1e-12);
+            self.verifyEqual(string(objData.charLengthUnits), "m");
+        end
 
-[dTimeGrid, bInsideWindowMask] = BuildTimegridFromWindows(charJsonPath, ...
-                                                        dDeltaTime, ...
-                                                        "ui32NumStepsAfter", 5, ...
-                                                        "ui32NumStepsBefore", 5, ...
-                                                        "ui32MaxNumWindows", 1000, ...
-                                                        "dMinWindowDuration", 30);
+        function additionalBodyWithAttitude(self)
+            objData = self.loadSynthetic([1000, 2000], bIsTimeGridRelative=false, ...
+                cellAdditionalTargetsID={"EARTH"}, cellAdditionalTargetFrames={"IAU_EROS"}, ...
+                bAdditionalBodiesRequireAttitude=true);
 
-% Build dataset from kernel
-charKernelPathRoot = "/home/peterc/devDir/projects-DART/data/future/phase-C/kernels/mk/";
-charCurrentDir = pwd;
-cd(charKernelPathRoot)
-cspice_furnsh('kernels.mk')
-cd(charCurrentDir);
+            self.verifyEqual(string(objData.cellAdditionalBodiesTags), "EARTH");
+            self.verifyEqual(objData.cellAdditionalBodiesPos_W{1}, repmat(self.dEarthPosition_km, 1, 2), ...
+                'RelTol', 1e-12);
+            self.verifyEqual(objData.cellAdditionalBodiesDCM_TBfromW{1}(:, :, 2), diag([-1, -1, 1]), ...
+                'AbsTol', 1e-9);
+        end
+    end
 
-varTargetID                 = int32(-10003001);
-enumTrajectKernelName       = "kernelFUT_h600";
-
-enumWorldFrame              = "J2000";
-varReferenceCentre          = "EARTH";
-enumTargetFrame             = "IAU_EARTH"; 
-
-charTrajKernelFolderPath    = "/home/peterc/devDir/projects-DART/data/future/phase-C/kernels/trajectories";
-varTargetBodyID             = "EARTH";
-
-cellAdditionalTargetsID          = {"MOON"};
-cellAdditionalTargetNames        = {};
-bRequireAdditionalBodiesAttitude = true(1,1);
-cellAdditionalTargetsFrames      = {"IAU_MOON"};
-
-charKernelLengthUnits       = "km";
-charOutputLengthUnits       = "km";
-
-[objReferenceMissionData, dStateSC_TargetFixed, dSunPosition_TargetFixed] = LoadReferenceDataFromKernels(varTargetID, ...
-                                                                                                       enumTrajectKernelName, ...
-                                                                                                       dTimeGrid, ...
-                                                                                                       enumWorldFrame, ...
-                                                                                                       varReferenceCentre, ...
-                                                                                                       enumTargetFrame, ...
-                                                                                                       "bLoadManoeuvres", false, ...
-                                                                                                       "cellAdditionalTargetsID", cellAdditionalTargetsID, ...
-                                                                                                       "cellAdditionalTargetNames", cellAdditionalTargetNames, ...
-                                                                                                       "charKernelLengthUnits", charKernelLengthUnits,...
-                                                                                                       "charTrajKernelFolderPath", charTrajKernelFolderPath, ...
-                                                                                                       "charOutputLengthUnits", charOutputLengthUnits, ...
-                                                                                                       "varTargetBodyID", varTargetBodyID, ...
-                                                                                                       "bIsTimeGridRelative", false, ...
-                                                                                                       "bAdditionalBodiesRequireAttitude", bRequireAdditionalBodiesAttitude, ...
-                                                                                                       "cellAdditionalTargetFrames", cellAdditionalTargetsFrames);
-
-% Plot position and velocity in world frame
-PlotDatasetPositionVelocity(objReferenceMissionData);
-
-
-% Plot 3D trajectory in target fixed frame
-[objSceneFig] = VisualizeTrajectory3dSceneAndPoses(objReferenceMissionData);
-
+    methods (Access = private)
+        function [objData, dStateSC_TB, dSunPosition_TB] = loadSynthetic(self, dTimegrid, varargin)
+            [objData, dStateSC_TB, dSunPosition_TB] = LoadReferenceDataFromKernels(int32(-100001), ...
+                "synthetic", dTimegrid, "J2000", "EROS", "IAU_EROS", ...
+                "charTrajKernelFolderPath", self.charFolder, "bLoadManoeuvres", false, varargin{:});
+        end
+    end
+end

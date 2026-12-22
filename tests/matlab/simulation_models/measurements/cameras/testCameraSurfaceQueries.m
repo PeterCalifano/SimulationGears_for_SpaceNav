@@ -16,6 +16,7 @@ function objTests = testCameraSurfaceQueries()
 % 19-10-2026  Pietro Califano, Codex GPT-6  Preserve label output position with linear readout.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Readability pass; typed loop counters; scene file via yaml.dumpFile.
 % 11-11-2026  Pietro Califano, Claude Opus 5.5  Skip the renderer tests when no capable Spectra build is set.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Skip also when loadMeshModelWithUnits is missing.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % QueryCameraSurface, RenderCameraFrame, spectra_rt.CSpectralRayTracerWrapper, yaml.
@@ -165,13 +166,13 @@ function RequireSpectraSurfaceQueries_(testCase)
 objClass = meta.class.fromName('spectra_rt.CSpectralRayTracerWrapper');
 bAvailable = ~isempty(objClass);
 if bAvailable
-    bAvailable = all(ismember({'queryPixels', 'loadSceneFromConfig', 'renderFrameWithLabels'}, ...
-        {objClass.MethodList.Name}));
+    bAvailable = all(ismember({'queryPixels', 'loadSceneFromConfig', 'renderFrameWithLabels', ...
+        'loadMeshModelWithUnits'}, {objClass.MethodList.Name}));
 end
 
 assumeTrue(testCase, bAvailable, ['Needs a Spectra-RT build whose MATLAB wrapper has queryPixels, ', ...
-    'loadSceneFromConfig and renderFrameWithLabels. Set SIM_GEARS_SPECTRA_RT_DIR to that build ', ...
-    'before SetupSimGears.']);
+    'loadSceneFromConfig, renderFrameWithLabels and loadMeshModelWithUnits. Set ', ...
+    'SIM_GEARS_SPECTRA_RT_DIR to that build before SetupSimGears.']);
 end
 
 function [objRenderer, objCamera, objRequest, objCleanup] = BuildScene_(dUnit_m, bLabels, bAsymmetric)

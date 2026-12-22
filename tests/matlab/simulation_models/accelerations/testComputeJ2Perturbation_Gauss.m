@@ -3,6 +3,9 @@ classdef testComputeJ2Perturbation_Gauss < matlab.unittest.TestCase
     % Unit tests for ComputeJ2Perturbation_Gauss (J2 perturbation acceleration in RSW frame).
     % Includes dimensional checks, physical constraints, scaling laws, and randomized tests.
     % -------------------------------------------------------------------------------------------------------------
+    %% CHANGELOG
+    % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Correct the expected ratio of the radius scaling test.
+    % -------------------------------------------------------------------------------------------------------------
 
     properties (Constant)
         dMuEarth    = 398600.4418;   % [km^3/s^2]
@@ -28,7 +31,8 @@ classdef testComputeJ2Perturbation_Gauss < matlab.unittest.TestCase
         end
 
         function testMagnitudeScalingWithRadius(testCase)
-            % J2 perturbation magnitude scales as 1/r^4 (from common factor)
+            % The J2 acceleration falls as 1/r^4. At equal eccentricity and anomaly, twice the
+            % semi-major axis is twice the radius, so the acceleration is 16 times smaller.
             dTrueAnom = deg2rad(30);
             dIncl     = deg2rad(45);
             dArgPeri  = deg2rad(60);
@@ -42,12 +46,8 @@ classdef testComputeJ2Perturbation_Gauss < matlab.unittest.TestCase
             dAcc2 = ComputeJ2Perturbation_Gauss(dSma2, dEcc, dIncl, dArgPeri, dTrueAnom, ...
                                           testCase.dRadiusEarth, testCase.dMuEarth, testCase.dJ2Earth);
 
-            % For near-circular orbit, r ~ a, so |acc| ratio ~ (a2/a1)^4
-            dExpectedRatio = (dSma1/dSma2)^4;
-            dActualRatio = norm(dAcc1) / norm(dAcc2);
-
-            testCase.verifyEqual(dActualRatio, dExpectedRatio, 'RelTol', 0.05, ...
-                'J2 magnitude should scale approximately as 1/r^4');
+            testCase.verifyEqual(norm(dAcc1) / norm(dAcc2), 16, 'RelTol', 1e-12, ...
+                'J2 magnitude must scale as 1/r^4');
         end
 
         function testEquatorialOrbitNoCrossTrack(testCase)

@@ -76,7 +76,7 @@ classdef testRHS_CR3BP < matlab.unittest.TestCase
         end
 
         function testSymmetryAboutXaxis(testCase)
-            % CR3BP is symmetric about the x-axis: f(x,-y,-z,-vx,vy,vz) related by sign flip
+            % A half turn about the x-axis with reversed time maps CR3BP solutions onto solutions
             dMu = testCase.dMuEarthMoon;
 
             rng(7);
@@ -86,12 +86,12 @@ classdef testRHS_CR3BP < matlab.unittest.TestCase
 
                 dxdt_orig = RHS_CR3BP(dState, dMu);
 
-                % Mirror state about x-axis: y --> -y, z --> -z, vy --> -vy, vz --> -vz
-                dStateMirror = [dState(1); -dState(2); -dState(3); dState(4); -dState(5); -dState(6)];
+                % Reversed time changes the sign of the velocity: y --> -y, z --> -z, vx --> -vx
+                dStateMirror = [dState(1); -dState(2); -dState(3); -dState(4); dState(5); dState(6)];
                 dxdt_mirror = RHS_CR3BP(dStateMirror, dMu);
 
-                % Mirrored derivatives should have same pattern of sign flips
-                dExpected = [dxdt_orig(1); -dxdt_orig(2); -dxdt_orig(3); ...
+                % The derivative takes the signs of the mirrored state, all reversed by the time change
+                dExpected = [-dxdt_orig(1); dxdt_orig(2); dxdt_orig(3); ...
                              dxdt_orig(4); -dxdt_orig(5); -dxdt_orig(6)];
 
                 testCase.verifyEqual(dxdt_mirror, dExpected, 'AbsTol', 1e-14, ...
@@ -133,7 +133,7 @@ classdef testRHS_CR3BP < matlab.unittest.TestCase
             for idIter = 1:50
                 dD1 = dXL1 + dMu;
                 dD2 = dXL1 - (1 - dMu);
-                dFval = dXL1 - (1-dMu)/dD1^2*sign(dD1) + dMu/dD2^2*sign(dD2);
+                dFval = dXL1 - (1-dMu)/dD1^2*sign(dD1) - dMu/dD2^2*sign(dD2);
                 dFprime = 1 + 2*(1-dMu)/abs(dD1)^3 + 2*dMu/abs(dD2)^3;
                 dXL1 = dXL1 - dFval / dFprime;
             end

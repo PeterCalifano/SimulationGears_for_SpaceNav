@@ -16,6 +16,7 @@ function objTests = testLaserRangefinderValidity
 %% CHANGELOG
 % 24-08-2026  Pietro Califano, Codex gpt-5.6     First implementation.
 % 08-10-2026  Pietro Califano, Codex (GPT-6)  Check nearest returns, biased endpoints and misses.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the statistics of the range noise.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % LaserRangefinderModel, BuildTriangleRayData,
@@ -162,6 +163,51 @@ for dBias = [1, 2]
     objTestCase.verifyEqual(dRange, 9 + dBias);
     objTestCase.verifyEqual(dError, dBias);
 end
+end
+
+function testRangeNoiseHasRequestedBiasAndSigma_(objTestCase)
+%% SIGNATURE
+% testRangeNoiseHasRequestedBiasAndSigma_(objTestCase)
+% -------------------------------------------------------------------------------------------------------------
+%% DESCRIPTION
+% Measure one range of 9 many times. The sample mean and standard deviation of the error must match
+% the requested bias and white-noise sigma within five standard errors. The hit point has no noise.
+% -------------------------------------------------------------------------------------------------------------
+%% INPUT
+% objTestCase  MATLAB assertion owner.
+% -------------------------------------------------------------------------------------------------------------
+%% OUTPUT
+% None; verify the noise statistics, the hit point and the reported error.
+% -------------------------------------------------------------------------------------------------------------
+%% CHANGELOG
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Replace the noise case of the old script test.
+% -------------------------------------------------------------------------------------------------------------
+%% DEPENDENCIES
+% BuildSingleTriangleTarget_, LaserRangefinderModel.
+% -------------------------------------------------------------------------------------------------------------
+
+strInitialRng = rng(5, 'twister');
+objTestCase.addTeardown(@() rng(strInitialRng));
+
+strMesh = BuildSingleTriangleTarget_();
+dSigma = 0.5;
+dBias = 0.2;
+ui32NumSamples = uint32(4000);
+dRangeError = zeros(1, ui32NumSamples);
+for idS = 1:ui32NumSamples
+    [dRange, bHit, bValid, dPoint, dError] = LaserRangefinderModel( ...
+        strMesh, [1; 0; 0], [-10; 0; 0], dSigma, dBias, zeros(3, 1), [0; 20], true, false, true);
+    dRangeError(idS) = dRange - 9;
+
+    objTestCase.assertTrue(bHit && bValid);
+    objTestCase.assertEqual(dPoint, [-1; 0; 0]);
+    objTestCase.assertEqual(dError, dRangeError(idS), 'AbsTol', 1e-12);
+end
+
+% Standard errors: sigma/sqrt(N) for the mean, sigma/sqrt(2N) for the standard deviation
+dNumSamples = double(ui32NumSamples);
+objTestCase.verifyEqual(mean(dRangeError), dBias, 'AbsTol', 5 * dSigma / sqrt(dNumSamples));
+objTestCase.verifyEqual(std(dRangeError), dSigma, 'AbsTol', 5 * dSigma / sqrt(2 * dNumSamples));
 end
 
 function testMissRemainsInvalidWithoutChecks_(objTestCase)
