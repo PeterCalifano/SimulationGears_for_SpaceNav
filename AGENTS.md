@@ -251,7 +251,9 @@ For MATLAB: Use classes a lot also in MATLAB, with a python style, but do it onl
   text.
 - Describe intent, important design decisions, and behavioral consequences in
   the body instead of merely listing changed files.
-- Never add `Co-Authored-By` or other AI-attribution trailers.
+- End an agent-written commit with one `Co-Authored-By` trailer that names
+  the agent's model. Never add a Claude session link (`Claude-Session`) or any
+  other AI-attribution trailer.
 
 ### Authorization and batch sequence
 
