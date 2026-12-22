@@ -31,7 +31,10 @@ end
 %   positions. This check uses an ellipsoidal shape to prune back-facing points. Do not consider thresholds
 %   that are too strict when using irregularly shaped bodies.
 %   3) Points projections within field of view using pinhole projection model
-% - Intersection check performed using ray tracing to points against each triangle of the mesh.
+% - Intersection check performed using ray tracing to points against each triangle of the mesh. The point is
+%   hidden when the camera ray crosses a triangle closer than the point by more than eps('single'). The search
+%   ends only at such a triangle, so the result does not depend on the order of the triangles.
+% - bPointsAreMeshVertices = true excludes the triangles that contain the point from the intersection check.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
 % ui32PointsIdx           (1,:) uint32
@@ -51,6 +54,9 @@ end
 % 02-12-2024    Pietro Califano               Unit testing completed, verification and autocoding OK
 % 05-07-2025    P. Califano, L. Cesarini.     Fix incorrect visibility conditions for edge cases (points not discarded
 %                                             by ray tracing and visible). From Shadow Ray version.
+% 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Continue the search for an occluder after a crossing beyond
+%                                               the point. Reduce the point indices to the points to trace.
+%                                               Interface unchanged.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
 % RayTriangleIntersection_MollerTrumbore()
@@ -170,6 +176,7 @@ end
 dPointPosX_TB = dPointPosX_TB(bPointsToRayTrace);
 dPointPosY_TB = dPointPosY_TB(bPointsToRayTrace);
 dPointPosZ_TB = dPointPosZ_TB(bPointsToRayTrace);
+ui32PointsIdx = ui32PointsIdx(bPointsToRayTrace);
 
 i32NumOfPointsToTrace = int32( length(dPointPosX_TB) );
 
@@ -213,18 +220,13 @@ parfor idL = 1:i32NumOfPointsToTrace
         end
     end
 
-    %% Intersection computation checks
-    % DEVNOTE: may be modified to select only a subset of the triangles for further optimization
-    ui32NumTrianglesInSubset = ui32NumOfTriangles;
-    ui32TrianglesIDsubset = 1:ui32NumOfTriangles;
-
-    bDoRayTrace = true;
-    bNoIntersect = false; % Becomes true only if any triangle is intersected
+    %% Camera ray: occlusion test against all triangles
     dTmpTriangleVertices = coder.nullcopy(zeros(3, 3));
+    bDoRayTrace = true; % Default: perform intersection check for all triangles
+    bOccludedFromCamera = false;
 
-    for id = 1:ui32NumTrianglesInSubset
+    for id = 1:ui32NumOfTriangles
 
-        idT = ui32TrianglesIDsubset(id);
         % DEVNOTE the only way to avoid broadcast arrays is to compose first vectors cointaining the indices of the vertices for each triangle.
         % Get triangle vertices ptrs
         i32triangVertPtr1_tmp = i32triangVertPtr1(id); % TODO check how to solve broadcasting problem
@@ -238,11 +240,6 @@ parfor idL = 1:i32NumOfPointsToTrace
                             i32triangVertPtr3_tmp ~= ui32PointsIdx(idL));
         end
 
-        % Check if all three vertices of the triangle are not visible --> continue without testing the idth triangle
-        %if all( bTriangVerticesVisibilityMask([i32triangVertPtr1_tmp, i32triangVertPtr2_tmp, i32triangVertPtr3_tmp]) == false )
-        %    continue;
-        %end
-
         if bDoRayTrace == true
 
             % Get triangle vertices positions
@@ -250,9 +247,8 @@ parfor idL = 1:i32NumOfPointsToTrace
             dTmpTriangleVertices(1:3, 2) = dVerticesPos(:, i32triangVertPtr2_tmp );
             dTmpTriangleVertices(1:3, 3) = dVerticesPos(:, i32triangVertPtr3_tmp );
 
-            % Perform intersection test against mesh (1 ray 1 triangle) using one-sided test
-            % (cull computations excluding back-facing triangles)
-
+            % Perform intersection test against mesh (1 ray 1 triangle); one-sided test when bTwoSidedTest is
+            % false (back-facing triangles culled)
             % TODO(devDir): keep root-repo callers aligned with the 6-input
             % RayTriangleIntersection_MollerTrumbore signature.
             [bTmpIntersectFlag, ~, ~, dIntersectDistance, ~] = RayTriangleIntersection_MollerTrumbore(dCamPosition_TB, ...
@@ -260,52 +256,19 @@ parfor idL = 1:i32NumOfPointsToTrace
                 dTmpTriangleVertices(:, 1), ...
                 dTmpTriangleVertices(:, 2), ...
                 dTmpTriangleVertices(:, 3), ...
-                bTwoSidedTest); % Normal ray, one-sided test
+                bTwoSidedTest);
 
-            bNoIntersect = bNoIntersect || bTmpIntersectFlag;
-
-            %%%%%%%%%%%%%%%%%%%%%% DEBUG %%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-            % [bTmpIntersectFlag_check, ~, ~, dIntersectDistance_check] = RayTwoSidedTriangleIntersection_MollerTrembore(dCamPosition_TB, ...
-            %     [dPointDirFromCamX_TB(idL); dPointDirFromCamY_TB(idL); dPointDirFromCamZ_TB(idL);],  ...
-            %     dTmpTriangleVertices(:, 1), dTmpTriangleVertices(:, 2), dTmpTriangleVertices(:, 3));
-
-
-            % assert(bTmpIntersectFlag == bTmpIntersectFlag_check)
-            %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-            if (dRayToPointsFromCamNorm(idL) - dIntersectDistance) > eps('single') && bTmpIntersectFlag == true
+            if bTmpIntersectFlag == true && (dRayToPointsFromCamNorm(idL) - dIntersectDistance) > eps('single')
                 % Intersection closer than point detected --> point occluded by mesh (camera does not see it)
-                assert(idT <= ui32NumOfTriangles)
-                bPointsVisibilityMask(idL) = false;
-
-                %%%%%%%%%%%%%%%%%%%%%% DEBUG %%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-                % PlotRays(dCamPosition_TB, [dPointPosX_TB(idL); dPointPosY_TB(idL); dPointPosZ_TB(idL)], dIntersectPoint_TB);
-                %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+                bOccludedFromCamera = true;
                 break;
-
-            elseif (dRayToPointsFromCamNorm(idL) - dIntersectDistance) <= eps('single') && bTmpIntersectFlag == true
-                % Intersection farther than point detected --> point visible by camera
-
-                bPointsVisibilityMask(idL) = true;
-                % No shadow ray, illumination assumed OK using local PA assumption.
-                break;
-
-            elseif id == ui32NumTrianglesInSubset && bNoIntersect == false
-                if bPointsVisibilityMask(idL) == false
-                    % No intersection detected after testing all triangles and point not occluded by mesh --> point visible
-                    bPointsVisibilityMask(idL) = true;
-                end
             end
-
-        elseif id == ui32NumTrianglesInSubset && bNoIntersect == false
-
-            % No intersection detected after testing all triangles and point not occluded by mesh AND it is part of the discarded triangles (bDoRayTrace was false)--> point visible
-            if bPointsVisibilityMask(idL) == false
-                bPointsVisibilityMask(idL) = true;
-            end
-        end % Ray trace if conditional branch
+        end
 
     end % Loop over triangles
+
+    % No shadow ray, illumination assumed OK using local PA assumption
+    bPointsVisibilityMask(idL) = not(bOccludedFromCamera);
 
 end % Parallelized Loop over points to trace
 
