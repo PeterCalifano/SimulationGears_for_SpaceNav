@@ -1,45 +1,17 @@
-# Third-Body Gravity Sign Fix
+# Third-body gravity sign
 
-**Status:** Implemented and focused-verified in the working tree; commit, release, and downstream dependency updates remain pending.
-
-## Physical contract
-
-For spacecraft position `r`, perturbing-body position `s`, and body gravitational parameter `mu`, all expressed in
-the same main-body-centred inertial frame, SimulationGears shall evaluate
+For spacecraft position `r`, perturbing body position `s` and gravitational parameter `mu`, all in inertial axes with the
+origin at the main body:
 
 ```text
-a_3(r,s) = mu * ((s-r)/|s-r|^3 - s/|s|^3).
+a_3(r,s) = mu * ((s-r)/|s-r|^3 - s/|s|^3)
 ```
 
-The affected implementation stored `r-s` and added the stored direct and indirect vectors. That expression was the
-exact negative of the physical differential acceleration in both the generic-body loop and the separate Sun block.
+The releases v0.1.0 to v0.6.0 return the exact negative, in the loop over the bodies and in the separate block for the Sun of
+`EvalRHS_InertialDynOrbit`. `EvalRHS_InertialDynMaxFidelity` calls this function and has the same error in v0.4.0 to v0.6.0.
+`develop` contains the correction. `testThirdBodyGravity` compares both blocks and the caller with an independent formula; it
+fails with the exact negative on the old code.
 
-## Source-owner implementation
-
-- [x] Add an independent axis-aligned generic-body oracle that fails against the affected source with the exact
-  opposite acceleration.
-- [x] Add an independent arbitrary three-dimensional generic-body oracle.
-- [x] Exercise the separately implemented Sun third-body block with an arbitrary three-dimensional oracle.
-- [x] Exercise `EvalRHS_InertialDynMaxFidelity` to prove the source-owner correction reaches its principal wrapper.
-- [x] Correct the generic-body leading sign in `EvalRHS_InertialDynOrbit`.
-- [x] Correct the Sun leading sign in `EvalRHS_InertialDynOrbit`.
-- [x] Document the shared main-body-relative differential-gravity convention in the source header and formula block.
-
-## Verification evidence
-
-- [x] Before the production correction, all four new tests failed with `actual = -expected` for the physical oracle.
-- [x] After the correction, all four new tests passed.
-- [x] The focused third-body, max-fidelity, and SRP set passed 16/16 tests.
-- [x] All four max-fidelity MEX variants compiled successfully from the corrected source: spherical-harmonic and
-  polyhedron RHS/Jacobian targets.
-- [ ] The complete legacy MATLAB suite is not clean in the current environment. Its attempted run reached unrelated
-  failures caused by missing SPICE functions/data, obsolete external paths, and unavailable legacy setup helpers;
-  no failure observed in the focused dynamics scope.
-- [ ] Commit and release the SimulationGears source-owner correction under separate authorization.
-
-## Downstream boundary
-
-- [ ] Update standalone EstimationGears only through a reviewed SimulationGears revision; do not use a dirty nested
-  checkout as a substitute for a dependency release.
-- [ ] Update FUTURE-nav only after approved SimulationGears and EstimationGears revisions exist, then regenerate its
-  checked-in C++ from MATLAB rather than editing generated sources.
+- [ ] Publish a release with the correction and name the affected versions in its notes.
+- [ ] Update repositories that pin an affected version to this release. Generate their C++ code again from MATLAB; do not edit it by
+  hand.

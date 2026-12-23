@@ -94,7 +94,7 @@ Camera class:
 
 Camera catalogue:
 
-- [ ] Import the eight `SDefaultCameras` presets of nav-frontend and remove that class.
+- [ ] Import the eight presets of `SDefaultCameras` and remove that class.
 - [x] Keep the exposure limits in the sensor metadata only. `CSensorCamera.dExposureLimits_s` gives
       them to the caller.
 - [ ] The closed-loop simulators read the exposure limits from `CSensorCamera.dExposureLimits_s`.

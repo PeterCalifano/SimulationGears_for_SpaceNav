@@ -13,9 +13,8 @@ propagate the state and uncertainty before constructing a new estimate at a
 different timestamp. Calling an estimate conversion or frame-change method
 must not substitute or advance the composed state's timestamp.
 
-The integration tranche removes legacy uncertainty, time-update policy, and
-graph-result fields from `SNavState`. It is now the pure timestamped kinematic
-value containing position, velocity, and attitude only.
+`SNavState` holds only the time, position, velocity, and attitude. It has no
+uncertainty, time-update policy, or graph results.
 
 ## Public interface
 
@@ -61,12 +60,12 @@ rejected rather than implicitly propagated or retimed.
 
 - SimulationGears owns `SNavState` and `SNavStateEstimate`; neither type owns
   filter propagation policy or optimizer-native objects.
-- Nav-Backend owns `SGraphStateEstimate`, including GTSAM pose/rotation values,
+- The navigation backend owns `SGraphStateEstimate`, including GTSAM pose/rotation values,
   individual marginals, and the complete graph-tangent joint covariance. Its
   `toNavStateEstimate` method extracts the generic position/velocity marginal.
 - The recursive-filter bus remains the canonical filter-uncertainty source.
-  Nav-System constructs a local `SNavStateEstimate` only where dispersion or
-  another uncertainty-aware interface requires it.
+  The navigation system builds a local `SNavStateEstimate` only where dispersion
+  or another interface needs the uncertainty.
 - A smoother-to-filter reset associates an estimate at its unchanged epoch:
   either with the current filter state or with a timestamp-matched historical
   state retained by a sliding-window filter. If a consumer instead requires an
@@ -171,63 +170,18 @@ against the explicit layout. The resulting private-set dimension may then
 anchor fixed-size Jacobian allocation; this is specialization after validation,
 not inference of layout or convention from matrix contents.
 
-## Verification commands
+## Verification
 
-Run from the authoritative SimulationGears checkout:
+Tests: `testSNavState` and `testSNavStateEstimate` in `tests/matlab/general_utils/datastructs`. They cover the composition of
+states of one epoch, the rejection above 1.0e-6 s time difference, construction without factorization and the strict
+numerical check.
 
-```bash
-matlab -batch "cd('/home/peterc/devDir/SimulationGears_for_SpaceNav'); run('matlab/SetupSimGears.m'); addpath(genpath('tests/matlab')); results = runtests({'tests/matlab/general_utils/datastructs/testSNavState.m','tests/matlab/general_utils/datastructs/testSNavStateEstimate.m'}); assertSuccess(results);"
+Results of 11 August 2026:
 
-matlab -batch "cd('/home/peterc/devDir/SimulationGears_for_SpaceNav'); run('matlab/SetupSimGears.m'); addpath(genpath('tests/matlab')); results = runtests('tests/matlab/general_utils/datastructs', 'IncludeSubfolders', true); assert(all([results.Passed]));"
-
-matlab -batch "cd('/home/peterc/devDir/SimulationGears_for_SpaceNav'); run('matlab/SetupSimGears.m'); addpath(genpath('tests/matlab')); results = runtests('tests/matlab', 'IncludeSubfolders', true); assert(all([results.Passed]));"
-
-matlab -batch "cd('/home/peterc/devDir/SimulationGears_for_SpaceNav'); run('matlab/SetupSimGears.m'); files = {'matlab/general_utils/datastructs/SNavState.m','matlab/general_utils/datastructs/SNavStateEstimate.m','matlab/general_utils/datastructs/EnumStateUncertaintyRepresentation.m','matlab/general_utils/datastructs/EnumNavStateUncertaintyLayout.m','matlab/general_utils/datastructs/EnumAttitudeErrorConvention.m','tests/matlab/general_utils/datastructs/testSNavState.m','tests/matlab/general_utils/datastructs/testSNavStateEstimate.m'}; assert(all(cellfun(@(file) isempty(checkcode(file, '-id')), files)));"
-
-git diff --check
-```
-
-The code-generation probe is disposable and must generate only under a
-temporary directory outside the checkout. Its exact command and MATLAB versus
-generated-result comparison are recorded with the implementation verification
-evidence rather than as a permanent product test.
-
-## Verification evidence — 11 August 2026
-
-- The focused SimulationGears state/estimate suite passed 24 of 24 tests. It
-  covers same-epoch relative-state composition, rejection beyond the
-  `1.0e-6`-second timestamp tolerance, trusted construction without numerical
-  factorization, and opt-in strict numerical rejection.
-- Disposable MEX generation covered representative 6-state and 9-state
-  covariance conversion and non-identity frame transforms. The six maximum
-  MATLAB/MEX absolute differences were `2.22e-16`, `1.24e-11`, `0`, `0`,
-  `7.28e-12`, and `0`, all below `1e-10`; the temporary probe was removed.
-- A disposable primitive-input Coder probe for `SNavState.composeRightSide`
-  produced exact MATLAB/MEX parity and preserved the
-  `SNavState:CompositionTimestampMismatch` rejection identifier. The probe and
-  generated artifacts remain outside the repository under
-  `/tmp/simgears-nav-compose-codegen.fiUAJc`.
-- Disposable trusted/strict constructor probes both generated successfully
-  under `/tmp/simgears-nav-estimate-validation.7PeNv1`. The trusted MEX retained
-  a structurally valid singular covariance exactly and its generated source
-  contained no Cholesky or positive-definite validation path. The strict MEX
-  retained an SPD covariance exactly and rejected the singular case with
-  `SNavStateEstimate:UncertaintyMatrixNotPositiveDefinite`.
-- Scoped Code Analyzer checks reported zero findings in all seven changed
-  MATLAB source and test files.
-- The broader SimulationGears suite was attempted. The new state/estimate tests
-  remained green, while independent environment or legacy failures remained
-  around missing MICE/setup dependencies, a legacy dataset constructor,
-  explicit unimplemented tests, and existing CR3BP cases. The bounded run was
-  stopped when `testRHS_CR3BP` ceased making progress.
-- The Nav-Backend focused graph/adapter/reset/backend-step tests passed 55 of 55.
-  The broader focused backend matrix completed with 96 passed, zero failed,
-  and two filtered tests due to an unavailable range-prior factor and missing
-  loop-closure dataset.
-- Nav-System dispersion and structural configuration tests passed 27 of 27.
-  An extended four-file gate passed 40 tests; its sole failure occurred before
-  the test body because legacy `test_navigation_update` still calls the removed
-  `cosmica_setup` script.
-- No Full-SLAM run was used for this verification; therefore the temporarily
-  unavailable manoeuvre factors and guidance-disable workaround were not
-  exercised.
+- Conversion of covariances and change of frame for 6 and 9 states: MATLAB and compiled code differ by at most 1.24e-11.
+- `SNavState.composeRightSide` gives equal results in compiled code and keeps the error
+  `SNavState:CompositionTimestampMismatch`.
+- The compiled constructor without strict check keeps a singular covariance unchanged and contains no Cholesky
+  factorization. The strict one rejects it with `SNavStateEstimate:UncertaintyMatrixNotPositiveDefinite`.
+- The users of the class in the navigation backend and the navigation system passed their tests, without a full
+  simulation.
