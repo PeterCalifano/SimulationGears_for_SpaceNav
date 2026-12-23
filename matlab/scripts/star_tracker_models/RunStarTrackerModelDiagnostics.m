@@ -91,7 +91,7 @@ dAxis = kwargs.dAxis;
 if dAxis == 0
     [~, dAxis] = max(any([strModel.dSigmaH_Rad, strModel.dSigmaL_Rad] > 0, 2));
 end
-[~, charTracker, cellAxisNames] = MakeStarTrackerCase(objTracker.charProfile);
+[~, charTracker, cellAxisNames] = MakeStarTrackerCase(objTracker.enumProfile);
 charAxis = cellAxisNames{dAxis};
 
 % Simulate one run of the motion and the filter that uses its measurements.

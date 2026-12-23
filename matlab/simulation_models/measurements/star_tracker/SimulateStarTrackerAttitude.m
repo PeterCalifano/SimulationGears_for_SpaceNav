@@ -48,7 +48,8 @@ function [strTracker, dMeasDCM_INfromST] = SimulateStarTrackerAttitude(strTracke
 % dTrueDCM_INfromST   [3x3] true active IN-from-ST rotation of this epoch. Ignored by the initialization.
 % dEpochSec           Epoch [s], non-decreasing over the run. Ignored by the initialization.
 % Name-value settings, run initialization only:
-% options.charProfile              'AA_STR_PSP_FULL', 'AA_STR_PSP_ST1_ROLL' or 'WHITE'. Required.
+% options.charProfile              EnumStarTrackerProfile member or its name: AA_STR_PSP_FULL,
+%                                  AA_STR_PSP_ST1_ROLL or WHITE. Required.
 % options.ui32Seed                 Trial seed of the drivers. Required.
 % options.ui32HeadId               Head identity (default 1).
 % options.ui32CalibrationId        Calibration identity (default 1).
@@ -79,10 +80,11 @@ function [strTracker, dMeasDCM_INfromST] = SimulateStarTrackerAttitude(strTracke
 %% CHANGELOG
 % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Add the simulator entry point of the star tracker model.
 % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Add the trapezoid and causal MRP spline motion sources.
+% 23-12-2026  Pietro Califano, Claude (Opus 5.6)  Select the profile with EnumStarTrackerProfile.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
-% SStarTrackerModel, MakeStarTrackerDrivers, InitStarTrackerState, StarTrackerStep,
-% EvalSimulatedAttitudeMotion, RotationVectorToDCM.
+% SStarTrackerModel, EnumStarTrackerProfile, MakeStarTrackerDrivers, InitStarTrackerState,
+% StarTrackerStep, EvalSimulatedAttitudeMotion, RotationVectorToDCM.
 %% REFERENCES
 % Ferrari F. et al., Preliminary mission profile of Hera's Milani CubeSat, Adv. Space Res. 67(6),
 %     2021 (arXiv:2102.01559).
@@ -97,8 +99,7 @@ arguments (Input)
     strTracker        (1,1) struct
     dTrueDCM_INfromST (3,3) double {mustBeReal, mustBeFinite} = eye(3)
     dEpochSec         (1,1) double {mustBeReal, mustBeFinite} = 0
-    options.charProfile (1,:) char {mustBeMember(options.charProfile, ...
-                                    {'AA_STR_PSP_FULL', 'AA_STR_PSP_ST1_ROLL', 'WHITE'})}
+    options.charProfile (1,1) EnumStarTrackerProfile
     options.ui32Seed (1,1) uint32
     options.ui32HeadId (1,1) uint32
     options.ui32CalibrationId (1,1) uint32
@@ -252,7 +253,15 @@ end
 % The profile and the seed have no default.
 assert(isfield(options, 'charProfile') && isfield(options, 'ui32Seed'), ...
     'SimulateStarTrackerAttitude:MissingSettings', 'Supply charProfile and ui32Seed.');
-bWhite = strcmp(options.charProfile, 'WHITE');
+
+% The other profiles need calibration settings that this function does not take.
+assert(ismember(options.charProfile, [EnumStarTrackerProfile.AA_STR_PSP_FULL, ...
+                                      EnumStarTrackerProfile.AA_STR_PSP_ST1_ROLL, ...
+                                      EnumStarTrackerProfile.WHITE]), ...
+    'SimulateStarTrackerAttitude:Profile', ['The profile %s is not supported. Use AA_STR_PSP_FULL, ' ...
+    'AA_STR_PSP_ST1_ROLL or WHITE, or set up SStarTrackerModel and call StarTrackerStep.'], ...
+    options.charProfile);
+bWhite = options.charProfile == EnumStarTrackerProfile.WHITE;
 assert(bWhite == isfield(options, 'dWhiteSigmaRad'), 'SimulateStarTrackerAttitude:WhiteSigma', ...
     'Supply dWhiteSigmaRad for WHITE and only for WHITE.');
 

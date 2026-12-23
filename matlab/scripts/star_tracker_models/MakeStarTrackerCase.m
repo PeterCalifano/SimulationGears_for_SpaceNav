@@ -1,6 +1,6 @@
-function [objTracker, charLabel, cellAxisNames] = MakeStarTrackerCase(charProfile, options)
+function [objTracker, charLabel, cellAxisNames] = MakeStarTrackerCase(enumProfile, options)
 %% SIGNATURE
-% [objTracker, charLabel, cellAxisNames] = MakeStarTrackerCase(charProfile, options)
+% [objTracker, charLabel, cellAxisNames] = MakeStarTrackerCase(enumProfile, options)
 % -------------------------------------------------------------------------------------------------------------
 %% DESCRIPTION
 % Complete a star tracker profile of SStarTrackerModel with the values that its source does not give, and
@@ -9,7 +9,7 @@ function [objTracker, charLabel, cellAxisNames] = MakeStarTrackerCase(charProfil
 % up an SStarTrackerModel with the CUSTOM profile and pass it to the analysis scripts.
 % -------------------------------------------------------------------------------------------------------------
 %% INPUT
-% charProfile                   Profile name of SStarTrackerModel.
+% enumProfile                   EnumStarTrackerProfile member or its name.
 % options.dDecorrAngleHL_mrad   [2x1] HFSE and LFSE decorrelation angles of the HYDRA profiles [mrad].
 % options.dAlignBound_arcsec    [3x1] half-widths of the uniform alignment residual [arcsec].
 % options.dWhiteSigma_arcsec    Sigma of the WHITE control on each axis [arcsec].
@@ -20,12 +20,13 @@ function [objTracker, charLabel, cellAxisNames] = MakeStarTrackerCase(charProfil
 % -------------------------------------------------------------------------------------------------------------
 %% CHANGELOG
 % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Add the tracker cases of the analysis scripts.
+% 23-12-2026  Pietro Califano, Claude (Opus 5.6)  Select the profile with EnumStarTrackerProfile.
 % -------------------------------------------------------------------------------------------------------------
 %% DEPENDENCIES
-% SStarTrackerModel.
+% SStarTrackerModel, EnumStarTrackerProfile.
 % -------------------------------------------------------------------------------------------------------------
 arguments (Input)
-    charProfile (1,:) char
+    enumProfile (1,1) EnumStarTrackerProfile
     options.dDecorrAngleHL_mrad (2,1) double {mustBePositive} = [1; 20]
     options.dAlignBound_arcsec  (3,1) double {mustBeNonnegative} = [2; 2; 6]
     options.dWhiteSigma_arcsec  (1,1) double {mustBePositive} = 5
@@ -39,11 +40,11 @@ end
 
 %% Function code
 dRadPerArcsec = pi / 648000;
-bWhite = strcmp(charProfile, 'WHITE');
-objTracker = SStarTrackerModel(charProfile, 1, 1, ~bWhite * options.dAlignBound_arcsec * dRadPerArcsec);
+bWhite = enumProfile == EnumStarTrackerProfile.WHITE;
+objTracker = SStarTrackerModel(enumProfile, 1, 1, ~bWhite * options.dAlignBound_arcsec * dRadPerArcsec);
 if bWhite
     objTracker.dSigmaT_Rad = options.dWhiteSigma_arcsec * dRadPerArcsec * ones(3, 1);
-elseif startsWith(charProfile, 'HYDRA_')
+elseif startsWith(char(enumProfile), 'HYDRA_')
     objTracker.ui8CorrLaw = uint8(1);
     objTracker.dDecorrAngleHL_Rad = options.dDecorrAngleHL_mrad * 1e-3;
 end
@@ -56,9 +57,9 @@ strLabels = struct( ...
     'AA_STR_PSP_ST1_ROLL', 'AA-STR, roll only', ...
     'WHITE', 'White noise tracker', ...
     'CUSTOM', 'Custom tracker');
-charLabel = strLabels.(charProfile);
+charLabel = strLabels.(char(enumProfile));
 cellAxisNames = {'Cross-boresight X', 'Cross-boresight Y', 'Boresight roll'};
-if strcmp(charProfile, 'HYDRA_SPOT6_FUSED')
+if enumProfile == EnumStarTrackerProfile.HYDRA_SPOT6_FUSED
     cellAxisNames = {'Satellite X', 'Satellite Y', 'Satellite Z'};
 end
 end

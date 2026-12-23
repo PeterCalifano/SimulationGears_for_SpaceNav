@@ -7,6 +7,7 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
     %% CHANGELOG
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Add the entry point tests.
     % 22-12-2026  Pietro Califano, Claude (Opus 5.6)  Merge the trapezoid and the motion source cases.
+    % 23-12-2026  Pietro Califano, Claude (Opus 5.6)  Check the profile enumeration and its names.
     % -----------------------------------------------------------------------------------------
 
     methods (Test)
@@ -152,6 +153,29 @@ classdef testSimulateStarTrackerAttitude < matlab.unittest.TestCase
             testCase.verifyEqual(strRepeat.strState.ui64AttemptId, uint64(1));
             testCase.verifyError(@() SimulateStarTrackerAttitude(strTracker, eye(3), 19), ...
                 'SimulateStarTrackerAttitude:EpochOrder');
+        end
+
+        function testNameAndMemberSelectTheSameProfile(testCase)
+            % The error about X is zero in the roll profile and 6 arcsec (3-sigma) in the full one.
+            dSigmaX_arcsec = struct('AA_STR_PSP_ST1_ROLL', 0, 'AA_STR_PSP_FULL', 2);
+            for charName = ["AA_STR_PSP_ST1_ROLL", "AA_STR_PSP_FULL"]
+                strFromName = SimulateStarTrackerAttitude(struct(), charProfile=charName, ui32Seed=uint32(3));
+                strFromMember = SimulateStarTrackerAttitude(struct(), ...
+                    charProfile=EnumStarTrackerProfile.(charName), ui32Seed=uint32(3));
+                testCase.verifyEqual(strFromName, strFromMember);
+                testCase.verifyEqual(strFromMember.strModel.dSigmaT_Rad(1, 1) * 648000 / pi, ...
+                    dSigmaX_arcsec.(charName), 'AbsTol', 1e-12);
+            end
+        end
+
+        function testRejectsOtherProfiles(testCase)
+            % These profiles need angles or a calibration that the function does not take.
+            for charName = ["HYDRA_SPOT6_SPECTRAL", "HYDRA_SPOT6_FUSED", "HYDRA_BASELINE_EOL", "CUSTOM"]
+                testCase.verifyError(@() SimulateStarTrackerAttitude(struct(), charProfile=charName, ...
+                    ui32Seed=uint32(1)), 'SimulateStarTrackerAttitude:Profile');
+            end
+            testCase.verifyError(@() SimulateStarTrackerAttitude(struct(), charProfile='AA_STR', ...
+                ui32Seed=uint32(1)), 'MATLAB:validation:UnableToConvert');
         end
 
         function testRejectsIncompleteSettings(testCase)

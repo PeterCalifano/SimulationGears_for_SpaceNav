@@ -32,13 +32,14 @@ classdef SStarTrackerModel < CBaseDatastruct
     %                                             cite Miller et al. for the AA-STR field of view.
     % 15-12-2026  Pietro Califano, Claude (Opus 5.5)  Add AA_STR_PSP_FULL, HYDRA_SPOT6_FUSED and
     %                                             HYDRA_BASELINE_EOL.
+    % 23-12-2026  Pietro Califano, Claude (Opus 5.6)  Select the profile with EnumStarTrackerProfile.
     % -----------------------------------------------------------------------------------------
     %% DEPENDENCIES
-    % CBaseDatastruct.
+    % CBaseDatastruct, EnumStarTrackerProfile.
     % -----------------------------------------------------------------------------------------
 
     properties (SetAccess = private)
-        charProfile (1,:) char
+        enumProfile (1,1) EnumStarTrackerProfile
         ui32HeadId (1,1) uint32
         ui32CalibrationId (1,1) uint32
     end
@@ -87,18 +88,17 @@ classdef SStarTrackerModel < CBaseDatastruct
     end
 
     methods
-        function self = SStarTrackerModel(charProfile, ui32HeadId, ui32CalibrationId, ...
+        function self = SStarTrackerModel(enumProfile, ui32HeadId, ui32CalibrationId, ...
                                           dAlignBoundRad)
             %% SIGNATURE
-            % self = SStarTrackerModel(charProfile, ui32HeadId, ui32CalibrationId, dAlignBoundRad)
+            % self = SStarTrackerModel(enumProfile, ui32HeadId, ui32CalibrationId, dAlignBoundRad)
             % -------------------------------------------------------------------------------------
             %% DESCRIPTION
             % Select one published reference, the isotropic white control, or a caller-owned
             % calibration, and fill the amplitudes and scales that the reference publishes.
             % -------------------------------------------------------------------------------------
             %% INPUT
-            % charProfile        HYDRA_SPOT6_SPECTRAL, HYDRA_SPOT6_FUSED, HYDRA_BASELINE_EOL,
-            %                    AA_STR_PSP_ST1_ROLL, AA_STR_PSP_FULL, WHITE or CUSTOM.
+            % enumProfile        EnumStarTrackerProfile member or its name.
             % ui32HeadId         Head identity within the run.
             % ui32CalibrationId  Calibration identity.
             % dAlignBoundRad     [3x1] explicit XYZ alignment residual half-widths [rad].
@@ -112,12 +112,10 @@ classdef SStarTrackerModel < CBaseDatastruct
             % 13-12-2026  Pietro Califano, Claude Opus 5.5  Readability pass.
             % -------------------------------------------------------------------------------------
             %% DEPENDENCIES
-            % CBaseDatastruct.
+            % CBaseDatastruct, EnumStarTrackerProfile.
             % -------------------------------------------------------------------------------------
             arguments (Input)
-                charProfile (1,:) char {mustBeMember(charProfile, ...
-                    {'HYDRA_SPOT6_SPECTRAL', 'HYDRA_SPOT6_FUSED', 'HYDRA_BASELINE_EOL', ...
-                     'AA_STR_PSP_ST1_ROLL', 'AA_STR_PSP_FULL', 'WHITE', 'CUSTOM'})}
+                enumProfile (1,1) EnumStarTrackerProfile
                 ui32HeadId (1,1) uint32
                 ui32CalibrationId (1,1) uint32
                 dAlignBoundRad (3,1) double {mustBeReal, mustBeFinite, mustBeNonnegative}
@@ -125,15 +123,15 @@ classdef SStarTrackerModel < CBaseDatastruct
 
             %% Function code
             self = self@CBaseDatastruct();
-            self.charProfile = charProfile;
+            self.enumProfile = enumProfile;
             self.ui32HeadId = ui32HeadId;
             self.ui32CalibrationId = ui32CalibrationId;
             self.dAlignBoundRad = dAlignBoundRad;
             dRadPerArcsec = pi / 648000;
 
             % Fill the published values of the selected profile. CUSTOM keeps the defaults.
-            switch charProfile
-                case 'HYDRA_SPOT6_SPECTRAL'
+            switch enumProfile
+                case EnumStarTrackerProfile.HYDRA_SPOT6_SPECTRAL
                     % Piot et al., Data fusion with Hydra Star Tracker on Spot6, Tables 1–3.
                     % Use single-head 3-sigma values [arcsec], divided by 3: T from the 10 Hz
                     % equivalent column of Table 1, H from Table 2, L from the spectral
@@ -145,7 +143,7 @@ classdef SStarTrackerModel < CBaseDatastruct
                     % the 23-degree optical head used by the SPOT-6 baseline.
                     % https://indico.esa.int/event/182/contributions/1504/attachments/1482/1708/1620_-_Colmon.pdf
                     self.dFovHalfAngleRad = deg2rad(11.5);
-                case 'HYDRA_SPOT6_FUSED'
+                case EnumStarTrackerProfile.HYDRA_SPOT6_FUSED
                     % Piot et al., Tables 4-6: the fused three-head quaternion in satellite axes.
                     % Use the 3-sigma values [arcsec], divided by 3: T from the 10 Hz column of
                     % Table 4, H from Table 5, L from the spectral estimate of Table 6. Flight data.
@@ -153,7 +151,7 @@ classdef SStarTrackerModel < CBaseDatastruct
                     self.dSigmaT_Rad = (dRadPerArcsec/3) * [1.3; 0.9; 1.3];
                     self.dSigmaH_Rad = (dRadPerArcsec/3) * [1.4; 2.0; 1.7];
                     self.dSigmaL_Rad = (dRadPerArcsec/3) * [0.4; 0.5; 0.5];
-                case 'HYDRA_BASELINE_EOL'
+                case EnumStarTrackerProfile.HYDRA_BASELINE_EOL
                     % Sodern, HYDRA Baseline product sheet, p. 2: end-of-life worst-case
                     % specification at 3 sigma [arcsec], divided by 3, XY | Z. The output rate of
                     % the temporal noise is not stated. Bias (<11 arcsec) and thermo-elastic error
@@ -164,7 +162,7 @@ classdef SStarTrackerModel < CBaseDatastruct
                     self.dSigmaL_Rad = (dRadPerArcsec/3) * [0.6; 0.6; 4.6];
                     % The 23-degree baseline optical head of the Sodern ADCSS 2017 slide above.
                     self.dFovHalfAngleRad = deg2rad(11.5);
-                case 'AA_STR_PSP_ST1_ROLL'
+                case EnumStarTrackerProfile.AA_STR_PSP_ST1_ROLL
                     % Miller et al., In-Orbit Assessment of a Physics-based Star Tracker
                     % Model Using DART and PSP Flight Data, pp. 9–12. Use the 1-sigma roll fits
                     % [arcsec] and H time constants [s]. Regime 1 is the slow-drift fit
@@ -179,7 +177,7 @@ classdef SStarTrackerModel < CBaseDatastruct
                     % The cone uses the inscribed 10-deg half-angle as a square-FOV proxy.
                     % The published time-constant law does not use this angle.
                     self.dFovHalfAngleRad = deg2rad(10);
-                case 'AA_STR_PSP_FULL'
+                case EnumStarTrackerProfile.AA_STR_PSP_FULL
                     % Three-axis AA-STR profile. Z keeps the two roll fits of AA_STR_PSP_ST1_ROLL
                     % (Miller et al., pp. 9-12, flight). X and Y take the cross-axis temporal
                     % NEA, 6 arcsec 3-sigma at 0.1 deg/s, of Miller et al., Table 1, p. 9
@@ -195,7 +193,7 @@ classdef SStarTrackerModel < CBaseDatastruct
                     self.ui8CorrLaw = uint8(2);
                     % Miller et al., Table 1, p. 9: 20 x 20 deg; the inscribed 10 deg half-angle.
                     self.dFovHalfAngleRad = deg2rad(10);
-                case 'WHITE'
+                case EnumStarTrackerProfile.WHITE
                     % The host supplies the same isotropic sigma as its existing white model.
                     % Leave the root empty so that resolve rejects a missing sigma.
                     self.dSigmaT_Rad = zeros(3, 0);
@@ -237,7 +235,7 @@ classdef SStarTrackerModel < CBaseDatastruct
             %% Function code
 
             % WHITE needs the host's isotropic sigma.
-            bWhiteControl = strcmp(self.charProfile, 'WHITE');
+            bWhiteControl = self.enumProfile == EnumStarTrackerProfile.WHITE;
             assert(~bWhiteControl || ~isempty(self.dSigmaT_Rad), ...
                 'SStarTrackerModel:WhiteSigma', ...
                 'Supply the existing isotropic white sigma on XYZ.');
@@ -259,7 +257,7 @@ classdef SStarTrackerModel < CBaseDatastruct
                 assert(all(self.dDecorrAngleHL_Rad(bBandEnabled) > 0), ...
                     'SStarTrackerModel:DecorrAngle', ...
                     'Supply a positive angle for each enabled band.');
-                if startsWith(self.charProfile, 'HYDRA_') && all(bBandEnabled)
+                if startsWith(char(self.enumProfile), 'HYDRA_') && all(bBandEnabled)
                     assert(self.dDecorrAngleHL_Rad(1) <= self.dDecorrAngleHL_Rad(2) || ...
                         ~isempty(strtrim(self.charDecorrSensitivity)), ...
                         'SStarTrackerModel:DecorrOrder', ...

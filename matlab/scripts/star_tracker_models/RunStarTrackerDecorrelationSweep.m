@@ -117,7 +117,7 @@ for dPoint = 1:numel(kwargs.dSimRate_degPerSec)
         dSimCorrTime_s(dPart, dPoint) = -dStep_s / log(dCorrelation);
     end
 end
-[~, charTracker, cellAxisNames] = MakeStarTrackerCase(objTracker.charProfile);
+[~, charTracker, cellAxisNames] = MakeStarTrackerCase(objTracker.enumProfile);
 cellNames = {'HFSE', 'LFSE'};
 fprintf('%s, %s, %d runs per point\n', charTracker, cellAxisNames{dAxis}, kwargs.dNumRuns);
 
